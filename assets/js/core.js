@@ -187,27 +187,67 @@ export function setMeta(attr, key, val) {
 
 // ---------------------------------------------------------------- fenêtres (sheets) et focus
 let lastFocus = null;
+let sheetEdited = false; // un champ de la fenêtre ouverte a été modifié et pas encore enregistré
+const FIELDS = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([readonly]):not([disabled]), select:not([disabled]), textarea:not([readonly]):not([disabled])";
+const visible = (el) => el.offsetParent !== null;
+// Champ suivant de la même fenêtre (null pour le dernier)
+function nextField(el) {
+  const box = el.closest(".sheet"); if (!box) return null;
+  const f = [...box.querySelectorAll(FIELDS)].filter(visible);
+  return f[f.indexOf(el) + 1] || null;
+}
 export function openSheet(id) {
   lastFocus = document.activeElement;
+  sheetEdited = false;
   $(id).hidden = false;
+  // Clavier du téléphone : « Suivant » tant qu'il reste un champ à remplir
+  [...$(id).querySelectorAll(FIELDS)].filter(visible).forEach((el) => {
+    if (el.tagName === "INPUT") el.enterKeyHint = nextField(el) ? "next" : "done";
+  });
   // Premier champ visible (un champ dans une partie masquée ne peut pas recevoir le focus)
-  const vis = (el) => el.offsetParent !== null;
-  const f = [...$(id).querySelectorAll("textarea, input:not([type=radio]):not([readonly])")].find(vis) ||
-    [...$(id).querySelectorAll("input:checked, button")].find(vis);
+  const f = [...$(id).querySelectorAll("textarea, input:not([type=radio]):not([readonly])")].find(visible) ||
+    [...$(id).querySelectorAll("input:checked, button")].find(visible);
   if (f) f.focus();
 }
+// Fermeture après un enregistrement (ou sans rien de modifié)
 export function closeSheets() {
+  sheetEdited = false;
   document.querySelectorAll(".sheet").forEach((s) => { s.hidden = true; });
   if (lastFocus && document.body.contains(lastFocus)) lastFocus.focus();
 }
+// Fermeture demandée (Annuler, Échap, toucher à côté) : rien de ce qui a été saisi ne se perd sans le vouloir
+function askClose() {
+  if (sheetEdited && !confirm("Ce que vous avez saisi n'est pas enregistré. Fermer quand même ?")) return;
+  closeSheets();
+}
 export function initSheets() {
   document.querySelectorAll(".sheet").forEach((s) => {
-    s.addEventListener("click", (e) => { if (e.target === s || e.target.closest("[data-close]")) closeSheets(); });
-    s.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
+    // Toucher à côté ferme la fenêtre, seulement si le doigt s'est posé ET levé à côté
+    // (un glissé commencé dans un champ, ou la page qui bouge quand le clavier s'ouvre, ne ferme rien)
+    let downOut = false;
+    s.addEventListener("pointerdown", (e) => { downOut = e.target === s; });
+    s.addEventListener("click", (e) => {
+      if (e.target.closest("[data-close]")) askClose();
+      else if (e.target === s && downOut) askClose();
+      downOut = false;
+    });
+    // Seul ce qui est tapé compte (cocher une option, comme dans « Télécharger », ne demande rien en fermant)
+    s.addEventListener("input", (e) => { if (e.target.matches("textarea, select, input:not([type=radio]):not([type=checkbox]):not([type=file])")) sheetEdited = true; });
+    // Touche Entrée (« OK », « Suivant » du clavier) : passe au champ suivant au lieu d'enregistrer
+    // et de fermer la fenêtre ; sur le dernier champ, elle enregistre comme avant
+    s.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target;
+      if (el.tagName !== "INPUT" || /^(button|submit|reset|checkbox|radio|file|image)$/.test(el.type)) return;
+      const n = nextField(el);
+      if (!n) return;
+      e.preventDefault();
+      n.focus();
+    });
   });
   // Échap ferme la fenêtre ouverte, où que soit le focus
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && [...document.querySelectorAll(".sheet")].some((x) => !x.hidden)) closeSheets();
+    if (e.key === "Escape" && [...document.querySelectorAll(".sheet")].some((x) => !x.hidden)) askClose();
   });
   // Le focus reste dans la fenêtre ouverte
   document.addEventListener("keydown", (e) => {
