@@ -21,9 +21,26 @@ document.querySelector(".top").id = "top";
 const topEl = document.querySelector("#v-home > .top");
 let lastY = window.scrollY, ticking = false, mx = 0, my = 0;
 const prints = [[".pA", 0.08], [".pB", 0.16], [".pC", 0.26]].map(([s, k]) => [document.querySelector(s), k]);
+// Les tirages glissent vers leur place au lieu d'y sauter : la molette d'un ordinateur fait défiler
+// la page par à-coups, et des photos qui suivent chaque à-coup paraissent saccadées
+const pos = prints.map(() => ({ x: 0, y: 0, tx: 0, ty: 0 }));
+let praf = 0, plast = 0;
 function parallax(y) {
   if (reduce || y > window.innerHeight * 1.3) return;
-  prints.forEach(([el, k], i) => { if (el) el.style.translate = (mx * (i + 1) * 5).toFixed(1) + "px " + (-y * k + my * (i + 1) * 4).toFixed(1) + "px"; });
+  prints.forEach(([, k], i) => { pos[i].tx = mx * (i + 1) * 5; pos[i].ty = -y * k + my * (i + 1) * 4; });
+  if (!praf) { plast = performance.now(); praf = requestAnimationFrame(glide); }
+}
+function glide(t) {
+  const a = 1 - Math.pow(0.86, Math.min(64, t - plast) / 16.7); // même douceur à 60 ou 120 images par seconde
+  plast = t; praf = 0;
+  let moving = false;
+  prints.forEach(([el], i) => {
+    const q = pos[i];
+    q.x += (q.tx - q.x) * a; q.y += (q.ty - q.y) * a;
+    if (Math.abs(q.tx - q.x) < 0.05 && Math.abs(q.ty - q.y) < 0.05) { q.x = q.tx; q.y = q.ty; } else moving = true;
+    if (el) el.style.translate = q.x.toFixed(2) + "px " + q.y.toFixed(2) + "px";
+  });
+  if (moving) praf = requestAnimationFrame(glide);
 }
 const stepsEl = $("steps"), stepEls = stepsEl ? [...stepsEl.children] : [];
 function stepsProgress() {
@@ -64,7 +81,12 @@ function reveal(root) {
 
 // ------------------------------------------------------------------ le grand tirage change doucement de photo
 let cyc = [], ci = 0, timer = null;
-function cycStep() { if (cyc.length < 2) return; cyc[ci].classList.remove("on"); ci = (ci + 1) % cyc.length; cyc[ci].classList.add("on"); }
+// La photo suivante est décodée avant le fondu : pas d'à-coup quand elle apparaît
+function cycStep() {
+  if (cyc.length < 2) return;
+  const n = (ci + 1) % cyc.length, im = cyc[n];
+  (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { cyc[ci].classList.remove("on"); ci = n; im.classList.add("on"); });
+}
 function play() { if (!reduce && !timer) timer = setInterval(cycStep, 5600); }
 function stop() { clearInterval(timer); timer = null; }
 document.addEventListener("visibilitychange", () => (document.hidden ? stop() : play()));
