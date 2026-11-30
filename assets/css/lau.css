@@ -1078,3 +1078,12 @@ nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 
   .g-tools.stack .wrap { grid-template-columns: 1fr auto; row-gap: 2px; padding-top: 10px; }
   .g-tools.stack .cols { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; justify-content: center; overflow: visible; padding-bottom: 10px; }
 }
+
+/* ---------- Espace photographe : historique du site, compact ---------- */
+.a-hist { display: grid; gap: 14px; }
+.a-hday h3 { font-family: inherit; font-size: 13px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: 0 0 4px; }
+.a-hday ul { list-style: none; margin: 0; padding: 0; }
+.a-hday li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; min-height: 48px; border-top: 1px solid rgba(27, 26, 23, 0.08); }
+.a-hday li:first-child { border-top: 0; }
+.a-hday .t { font-variant-numeric: tabular-nums; font-size: 16px; }
+.a-hday .btn.sm { min-height: 36px; padding: 0 14px; }

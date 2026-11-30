@@ -1170,6 +1170,7 @@ $("a-main").addEventListener("click", async (e) => {
     else if (a === "dupgal") { dupFrom = g; $("h-new").textContent = "Nouvelle galerie avec les réglages de « " + g.title + " »"; $("n-err").textContent = ""; $("n-name").value = ""; $("n-date").value = ""; $("n-kind").value = g.kind || "Mariage"; openSheet("s-new"); }
     else if (a === "backup") await makeBackup();
     else if (a === "preview") { if ($("s-t1")) readSiteForm(); openPreview(SITE); }
+    else if (a === "histmore") { histAll = !histAll; draw(); const nb = $("a-main").querySelector('[data-a="histmore"]'); if (!histAll && nb) nb.scrollIntoView({ block: "center" }); }
     else if (a === "histprev") await previewVersion(Number(b.dataset.id));
     else if (a === "histrest") { if (confirm("Revenir à cette version du site ? Les textes, tarifs et réglages actuels seront remplacés (et gardés dans l'historique).")) await restoreVersion(Number(b.dataset.id)); }
     else if (a === "trashrest") await restoreTrash(b.dataset.id);
@@ -1686,10 +1687,25 @@ async function makeThumbs(g) {
   if (!failed && THUMB_COL) { const bx = $("g-thumbs-btn"); if (bx) bx.remove(); }
 }
 
+// Historique compact : versions regroupées par jour, une ligne par version, les plus récentes d'abord
+let histAll = false;
+const HIST_SHOW = 6;
+function histDay(d) {
+  const k = (x) => x.getFullYear() + "-" + x.getMonth() + "-" + x.getDate(), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  if (k(d) === k(now)) return "Aujourd'hui";
+  if (k(d) === k(y)) return "Hier";
+  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}
 function historyHtml() {
   if (HIST === null) return '<p class="a-meta">Pour garder l\'historique, exécutez le 6e fichier SQL (…_agenda_historique_corbeille.sql) dans Supabase.</p>';
   if (!HIST.length) return '<p class="a-meta">Aucune version précédente pour l\'instant : elles apparaîtront ici à chaque enregistrement.</p>';
-  return '<div class="a-tbl">' + HIST.map((h) => '<div class="a-srow a-hist"><div class="a-nm"><b>' + esc(new Date(h.saved_at).toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" })) + '</b><span>Version enregistrée avant ce moment</span></div><div class="a-acts"><button class="btn ghost sm" type="button" data-a="histprev" data-id="' + h.id + '">Aperçu</button><button class="btn ghost sm" type="button" data-a="histrest" data-id="' + h.id + '">Restaurer</button></div></div>').join("") + "</div>";
+  const list = histAll ? HIST : HIST.slice(0, HIST_SHOW), days = [];
+  list.forEach((h) => { const d = new Date(h.saved_at), lab = histDay(d); if (!days.length || days[days.length - 1].lab !== lab) days.push({ lab, rows: [] }); days[days.length - 1].rows.push({ h, t: d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) }); });
+  const more = HIST.length - list.length;
+  return '<p class="a-meta">Chaque heure est le moment où la version suivante a été enregistrée : « Restaurer » remet le site comme il était juste avant.</p>' +
+    '<div class="a-hist">' + days.map((g) => '<div class="a-hday"><h3>' + esc(g.lab.charAt(0).toUpperCase() + g.lab.slice(1)) + "</h3><ul>" + g.rows.map(({ h, t }) =>
+      '<li><span class="t">' + esc(t) + '</span><button class="btn ghost sm" type="button" data-a="histprev" data-id="' + h.id + '" aria-label="Aperçu de la version de ' + esc(g.lab + " " + t) + '">Aperçu</button><button class="btn ghost sm" type="button" data-a="histrest" data-id="' + h.id + '" aria-label="Restaurer la version de ' + esc(g.lab + " " + t) + '">Restaurer</button></li>').join("") + "</ul></div>").join("") + "</div>" +
+    (more > 0 ? '<div><button class="btn ghost sm" type="button" data-a="histmore">Afficher ' + (more > 1 ? "les " + more + " versions plus anciennes" : "la version plus ancienne") + "</button></div>" : histAll && HIST.length > HIST_SHOW ? '<div><button class="btn ghost sm" type="button" data-a="histmore">Réduire la liste</button></div>' : "");
 }
 
 // --- Aperçu du site avant d'enregistrer (ouvre l'accueil avec le brouillon, dans ce navigateur seulement)
