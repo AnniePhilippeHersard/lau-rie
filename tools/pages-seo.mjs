@@ -67,7 +67,7 @@ function homepage(S, hero) {
 
 // llms.txt : résumé en texte simple pour les assistants IA (ChatGPT, Perplexity, Gemini…)
 function llms(S, pages) {
-  const prices = (S.prices || []).map((p) => "- " + p.name + " : " + p.price + " €" + (p.detail ? " (" + p.detail + ")" : "")).join("\n");
+  const prices = (S.prices || []).map((p) => "- " + p.name + " : " + (/mariage/i.test(p.name) ? "sur devis" : p.price + " €") + (p.detail ? " (" + p.detail + ")" : "")).join("\n");
   const txt = "# lau.rie\n\n> " + (S.seoDesc || "") + "\n\n" +
     "Photographe : " + ((S.legal && S.legal.owner) || "Laurie") + ". Basée à " + (S.city || "Nantes") + ". Zone : " + (S.area || "") + ".\n" +
     "Séances : mariages (reportage), familles, portraits, en lumière naturelle. Livraison dans une galerie privée en ligne, avec sélection des photos préférées et partage aux proches.\n\n" +

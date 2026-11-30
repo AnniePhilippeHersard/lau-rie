@@ -6,6 +6,9 @@ export function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 export const euro = (n) => Number(n || 0).toLocaleString("fr-FR") + " €";
+// Les formules de mariage sont sur devis : leur montant reste enregistré mais ne s'affiche pas
+export const onQuote = (p) => /mariage/i.test(String((p && p.name) || ""));
+export const priceText = (p) => (onQuote(p) ? "Sur devis" : euro(p.price));
 export const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 // Stockage du navigateur : tout est protégé (navigation privée, stockage bloqué…)
@@ -338,7 +341,7 @@ export function makeLegal(SITE) {
         "<h2>Cookies et stockage</h2><p>Aucun cookie publicitaire et aucune mesure d\'audience. Le site garde seulement dans votre navigateur vos favorites, vos notes pour la retouche, le code de votre galerie le temps de la visite, un identifiant tiré au hasard pour compter vos cœurs sans savoir qui vous êtes et, pour la photographe, sa session de connexion. Ces éléments sont indispensables au fonctionnement et ne demandent donc pas de consentement. Les polices de caractères sont hébergées sur le site lui-même.</p>" +
         "<h2>Vos droits</h2><p>Vous pouvez demander l\'accès à vos données, leur correction, leur suppression, leur portabilité, ou vous opposer à leur traitement, en écrivant à " + mail + ". Réponse sous un mois. Vous pouvez aussi saisir la CNIL (<a href=\"https://www.cnil.fr\" target=\"_blank\" rel=\"noopener\">cnil.fr</a>).</p>" +
         "<h2>Droit à l\'image</h2><p>Aucune photo de vous n\'est publiée dans le portfolio ou sur les réseaux sans votre accord écrit. Vous pouvez retirer cet accord à tout moment.</p>";
-      var lst = SITE.prices.map(function (x) { return "<li>" + esc(x.name) + " : " + euro(x.price) + "</li>"; }).join("");
+      var lst = SITE.prices.map(function (x) { return "<li>" + esc(x.name) + " : " + priceText(x) + "</li>"; }).join("");
       return '<h1 class="serif">Conditions de <em>prestation</em></h1><p class="upd">Mise à jour le ' + LG_UPDATED + "</p>" +
         "<h2>1. Objet</h2><p>Ces conditions s\'appliquent aux séances photo (mariage, famille, portrait) réalisées par " + who + " (lau.rie) pour des particuliers. Elles sont jointes au devis et acceptées à sa signature.</p>" +
         "<h2>2. Tarifs</h2><p>Les prix sont indiqués en euros, toutes taxes comprises. " + L("vat", "mention TVA") + ".</p><ul>" + lst + "</ul><p>Les frais de déplacement sont compris dans le prix.</p>" +

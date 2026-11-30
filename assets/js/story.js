@@ -2,6 +2,8 @@
 // et par la création des pages pour Google (tools/pages-seo.mjs).
 // Aucune dépendance au navigateur ni import : ce fichier tourne aussi dans Node.
 
+// Formules de mariage : sur devis, aucun montant annoncé (même règle que core.js)
+const onQuote = (p) => /mariage/i.test(String((p && p.name) || ""));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // « Léa & Thomas » -> « lea-thomas »
@@ -46,7 +48,7 @@ export function storyHtml(s, pics, nx, nxImg, href, contactHref) {
 // et par la création des pages. site : contenu du site (textes, tarifs, légal) ; base : adresse officielle.
 export function businessLd(site, base) {
   const S = site || {}, L = S.legal || {}, root = String(base || "").replace(/\/+$/, "");
-  const ps = (S.prices || []).map((x) => Number(x.price)).filter((n) => n > 0);
+  const ps = (S.prices || []).filter((x) => !onQuote(x)).map((x) => Number(x.price)).filter((n) => n > 0);
   const ig = S.ig && !/^https?:\/\/(www\.)?instagram\.com\/?$/i.test(S.ig) ? S.ig : null;
   return {
     "@context": "https://schema.org",
@@ -67,7 +69,7 @@ export function businessLd(site, base) {
     currenciesAccepted: "EUR",
     hasOfferCatalog: (S.prices || []).length ? {
       "@type": "OfferCatalog", name: "Séances photo",
-      itemListElement: S.prices.map((x) => ({ "@type": "Offer", name: x.name, description: x.detail || undefined, price: Number(x.price) || undefined, priceCurrency: "EUR", itemOffered: { "@type": "Service", name: "Séance photo " + String(x.name).toLowerCase() } })),
+      itemListElement: S.prices.map((x) => ({ "@type": "Offer", name: x.name, description: x.detail || undefined, price: onQuote(x) ? undefined : Number(x.price) || undefined, priceCurrency: onQuote(x) ? undefined : "EUR", itemOffered: { "@type": "Service", name: "Séance photo " + String(x.name).toLowerCase() } })),
     } : undefined,
     sameAs: ig ? [ig] : undefined,
   };

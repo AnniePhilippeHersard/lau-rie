@@ -1,6 +1,6 @@
 // Site public : accueil, pages des séances (#seance-…), pages légales, contact.
 import {
-  $, esc, euro, srcAttrs, reduce, store, toast, makeImg, mergeSite, slotRef, usesDemoPhotos, REVIEWS_DEMO,
+  $, esc, priceText, srcAttrs, reduce, store, toast, makeImg, mergeSite, slotRef, usesDemoPhotos, REVIEWS_DEMO,
   makeLegal, setMeta, initTypo, EMAIL, DEMO_DIMS,
 } from "./core.js";
 import { DEMO, loadPublic, libraryOf, callGallery } from "./api.js";
@@ -211,7 +211,7 @@ function drawPrice(anim) {
   if (!p) { el.innerHTML = ""; return; }
   el.setAttribute("aria-labelledby", "pr-" + prSel);
   const d = priceImg(p);
-  el.innerHTML = '<div class="pr-txt"><h3>' + esc(p.name) + '</h3><span class="big">' + euro(p.price) + "</span><p>" + esc(p.detail) + '</p><a class="btn ghost sm go" href="#contact" data-kind="' + kindOf(p.name) + '">Parler de cette formule</a></div><div class="ph pr-ph">' + (d ? '<img alt="" loading="lazy" src="' + esc(d.src) + '">' : "") + "</div>";
+  el.innerHTML = '<div class="pr-txt"><h3>' + esc(p.name) + '</h3><span class="big">' + priceText(p) + "</span><p>" + esc(p.detail) + '</p><a class="btn ghost sm go" href="#contact" data-kind="' + kindOf(p.name) + '">Parler de cette formule</a></div><div class="ph pr-ph">' + (d ? '<img alt="" loading="lazy" src="' + esc(d.src) + '">' : "") + "</div>";
   if (anim && !reduce) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
 }
 function pickPrice(i, focus) {
@@ -234,7 +234,7 @@ $("pr-panel").addEventListener("click", (e) => {
 function drawPrices() {
   if (prSel >= SITE.prices.length) prSel = 0;
   $("prices").innerHTML = SITE.prices.map((p, i) =>
-    '<button class="pr" type="button" role="tab" id="pr-' + i + '" aria-controls="pr-panel" aria-selected="' + (i === prSel) + '" tabindex="' + (i === prSel ? 0 : -1) + '" data-i="' + i + '"><span>' + esc(p.name) + '</span><span class="n">' + euro(p.price) + "</span></button>").join("");
+    '<button class="pr" type="button" role="tab" id="pr-' + i + '" aria-controls="pr-panel" aria-selected="' + (i === prSel) + '" tabindex="' + (i === prSel ? 0 : -1) + '" data-i="' + i + '"><span>' + esc(p.name) + "</span></button>").join("");
   $("tarifs").hidden = !SITE.prices.length;
   drawPrice(false);
 }
@@ -318,7 +318,7 @@ function contactKind() {
 function contactFormulas() {
   const sel = $("ct-formula"), keep = sel.value;
   const wedPrices = SITE.prices.filter((p) => /mariage/i.test(p.name));
-  sel.innerHTML = '<option value="">Je ne sais pas encore</option>' + (wedPrices.length ? wedPrices : SITE.prices).map((p) => '<option value="' + esc(p.name + " (" + euro(p.price) + ")") + '">' + esc(p.name) + " · " + esc(euro(p.price)) + "</option>").join("");
+  sel.innerHTML = '<option value="">Je ne sais pas encore</option>' + (wedPrices.length ? wedPrices : SITE.prices).map((p) => '<option value="' + esc(p.name + " (" + priceText(p) + ")") + '">' + esc(p.name) + " · " + esc(priceText(p)) + "</option>").join("");
   sel.value = keep;
 }
 $("ct-form").addEventListener("change", (e) => { if (e.target.name === "kind") contactKind(); });

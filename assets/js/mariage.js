@@ -1,6 +1,6 @@
 // Page Mariage : les mariages et les formules viennent du contenu du site (espace photographe),
 // comme l'accueil. Sans contenu (ou en démonstration), les séances et tarifs d'exemple s'affichent.
-import { $, esc, euro, srcAttrs, makeImg, mergeSite, usesDemoPhotos, DEMO_DIMS } from "./core.js";
+import { $, esc, priceText, srcAttrs, makeImg, mergeSite, usesDemoPhotos, DEMO_DIMS } from "./core.js";
 import { DEMO, loadPublic, libraryOf } from "./api.js";
 import { storyFile } from "./story.js";
 
@@ -78,7 +78,7 @@ function drawForms() {
     const d = document.createElement("div");
     d.className = "form-c";
     const name = String(p.name).replace(/^mariage\s*,?\s*/i, "") || p.name;
-    d.innerHTML = "<h3>" + esc(name.charAt(0).toUpperCase() + name.slice(1)) + '</h3><p class="big">' + esc(euro(p.price)) + "</p>" + (p.detail ? "<p>" + esc(p.detail) + "</p>" : "") +
+    d.innerHTML = "<h3>" + esc(name.charAt(0).toUpperCase() + name.slice(1)) + '</h3><p class="big">' + esc(priceText(p)) + "</p>" + (p.detail ? "<p>" + esc(p.detail) + "</p>" : "") +
       '<a class="btn ghost" href="index.html#contact">Parler de cette formule</a>';
     box.insertBefore(d, inc);
   });
