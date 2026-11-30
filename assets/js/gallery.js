@@ -171,11 +171,24 @@ function load(data) {
   $("cols").innerHTML = cols.length < 2 ? "" : ["tout", ...cols].map((k) => '<button type="button" data-col="' + esc(k) + '" aria-pressed="' + (k === col) + '">' + (k === "tout" ? "Tout" : esc(k)) + "</button>").join("");
   $("b-rev").hidden = !isOwner();
   $("b-dl").hidden = !G.allow_download && !G.delivery_url;
+  fitTools();
   render();
   if (location.hash !== "#photos") window.scrollTo(0, 0);
   syncFavsSoon(3000); // favorites déjà sur cet appareil (ou reprises de la sélection)
 }
 
+// Barre de la galerie : si titre, onglets et boutons ne tiennent pas sur une ligne, les onglets descendent
+function fitTools() {
+  const bar = document.querySelector(".g-tools"), w = bar && bar.querySelector(".wrap"), c = $("cols");
+  if (!w) return;
+  bar.classList.remove("stack");
+  if (c.hidden || !c.children.length) return;
+  const who = w.querySelector(".who"), acts = w.querySelector(".acts");
+  const need = Math.max(0, ...[...who.children].map((e) => e.scrollWidth)) + c.scrollWidth + acts.scrollWidth + 2 * 12;
+  if (need > w.clientWidth + 1) bar.classList.add("stack");
+}
+window.addEventListener("resize", () => fitTools());
+if (document.fonts) document.fonts.ready.then(() => fitTools());
 // ------------------------------------------------------------------ grille
 const HEART = '<svg viewBox="0 0 24 24" fill="FILL" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg>';
 const DL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>';

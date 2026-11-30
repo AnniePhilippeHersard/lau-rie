@@ -682,7 +682,8 @@ textarea.a-in { padding: 10px 12px; min-height: 84px; resize: vertical; line-hei
 .lb { position: fixed; inset: 0; z-index: 70; background: #11100E; color: var(--on-dark); display: grid; grid-template-rows: auto 1fr auto; padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 0px)); }
 .lb-top, .lb-bot { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 64px; }
 .lb .stage { position: relative; display: grid; place-items: center; min-height: 0; }
-.lb .stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* La photo tient toujours dans l'écran, verticale comme horizontale (une hauteur en % ne s'applique pas dans une rangée automatique) */
+.lb .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .lb .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 52px; height: 52px; border-radius: 999px; border: 0; background: rgba(255, 255, 255, 0.1); color: #fff; display: grid; place-items: center; cursor: pointer; }
 .lb .nav:hover { background: rgba(255, 255, 255, 0.2); }
 .lb .prev { left: 4px; } .lb .next { right: 4px; }
@@ -1068,3 +1069,12 @@ nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 
 .a-photos.picking figure.picked { outline: 3px solid var(--olive); outline-offset: -3px; }
 .a-photos.picking figure.picked::after { background: var(--olive) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
 .a-photos.picking figure:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+
+/* ---------- Galerie client : beaucoup de collections ---------- */
+.g-tools .who { min-width: 0; }
+.g-tools .who .serif, .g-tools .who > span:last-child { white-space: nowrap; }
+@media (min-width: 901px) {
+  /* Les onglets ne tiennent pas entre le titre et les boutons : ils passent sur leur propre ligne, à la ligne si besoin */
+  .g-tools.stack .wrap { grid-template-columns: 1fr auto; row-gap: 2px; padding-top: 10px; }
+  .g-tools.stack .cols { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; justify-content: center; overflow: visible; padding-bottom: 10px; }
+}
