@@ -91,12 +91,11 @@
 <div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="Photo en grand">
   <div class="lb-top"><span class="count" id="lb-n"></span><div style="display:flex;gap:4px">
     <button class="icon-btn" type="button" id="lb-fav" aria-pressed="false" aria-label="Favorite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg><span class="lbl" aria-hidden="true">Favorite</span></button>
-    <button class="icon-btn" type="button" id="lb-noteb" aria-label="Note pour la retouche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16v4zM13.5 6.5l4 4"/></svg><span class="lbl" aria-hidden="true">Note</span></button>
     <button class="icon-btn" type="button" id="lb-hide" aria-pressed="false" aria-label="Masquer aux invités"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 8.5 4.2 9.5 6-.4.8-1.3 2.1-2.6 3.4M6.6 7.6C4.6 8.9 3.2 10.8 2.5 12c1 1.8 4.5 6 9.5 6 1.6 0 3-.4 4.3-1.1M9.9 9.9a3 3 0 004.2 4.2"/></svg><span class="lbl" aria-hidden="true">Masquer</span></button>
     <button class="icon-btn" type="button" id="lb-dl" aria-label="Télécharger cette photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="lbl" aria-hidden="true">Télécharger</span></button>
     <button class="icon-btn" type="button" id="lb-x" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="lbl" aria-hidden="true">Fermer</span></button></div></div>
   <div class="stage"><img id="lb-img" alt=""><button class="nav prev" type="button" id="lb-prev" aria-label="Photo précédente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M15 5l-7 7 7 7"/></svg></button><button class="nav next" type="button" id="lb-next" aria-label="Photo suivante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5l7 7-7 7"/></svg></button></div>
-  <div class="lb-bot"><span class="count" id="lb-cap"></span><span class="count" id="lb-note" aria-live="polite"></span></div>
+  <div class="lb-bot"><span class="count" id="lb-cap"></span></div>
 </div>
 
 <div class="sheet" id="s-dl" hidden role="dialog" aria-modal="true" aria-labelledby="h-dl">
@@ -127,14 +126,6 @@
   </div>
 </div>
 
-<div class="sheet" id="s-note" hidden role="dialog" aria-modal="true" aria-labelledby="h-note">
-  <form class="box" id="note-form" novalidate>
-    <h2 class="serif" id="h-note">Note pour la retouche</h2>
-    <p class="muted" id="note-for"></p>
-    <div class="field"><label for="nt-text">Votre note</label><textarea id="nt-text" rows="3" maxlength="200" placeholder="Par exemple : un peu plus clair, recadrer à gauche" style="min-height:96px;padding:12px 16px;border:1px solid #A9A396;border-radius:12px;background:#FBFAF7;font:inherit;resize:vertical"></textarea></div>
-    <div class="row" style="justify-content:space-between"><button class="btn ghost" type="button" id="nt-del">Supprimer</button><span style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost" type="button" data-close>Annuler</button><button class="btn" type="submit">Enregistrer</button></span></div>
-  </form>
-</div>
 <div class="sheet" id="s-fb" hidden role="dialog" aria-modal="true" aria-labelledby="h-fb">
   <form class="box" id="fb-form" novalidate>
     <h2 class="serif" id="h-fb">Votre avis</h2>

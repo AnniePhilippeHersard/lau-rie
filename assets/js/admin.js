@@ -303,6 +303,8 @@ async function loadGalleryPhotos(g) {
     (urls || []).forEach((u, k) => { gUrls[paths[i + k]] = u.signedUrl; });
   }
 }
+// QR code et carte : faits pour être partagés, ils utilisent le code des invités (celui des clients s'il n'y en a pas)
+const qrCode = (g) => g.guest_code || g.owner_code;
 function shareCard(g) {
   const u = coverUrl(g);
   return '<div class="share-card" id="g-card">' + (u ? '<img alt="" src="' + esc(u) + '">' : '<img alt="" src="partage.jpg">') + "<div><b>" + esc(g.title) + " · lau.rie</b><span>" + (g.nphotos ? g.nphotos + " photos à découvrir. " : "") + "Ouvrez avec le code reçu de votre photographe.</span><small>" + esc(siteBase().replace(/^https?:\/\//, "")) + "</small></div></div>";
@@ -388,8 +390,8 @@ function viewGallery(g) {
       '<label class="a-sw"><span>Téléchargement des aperçus autorisé<small>Photos en qualité web, une par une ou en archive.</small></span><input type="checkbox" id="g-dl"' + (g.allow_download ? " checked" : "") + "></label>" +
     "</div></section>" +
     '<details class="a-more" id="g-more"' + (moreOpen ? " open" : "") + '><summary>Plus d\'options<span>QR code et carte à imprimer, sélection des clients, rappel avant fermeture</span></summary>' +
-    '<section class="a-set"><div class="a-lab"><h2>QR code et partage</h2><p>Le QR code ouvre directement la galerie des clients. La carte s\'imprime en 10 × 15 cm pour la glisser dans un remerciement.</p></div><div class="a-panel">' +
-      (g.owner_code ? '<div class="qr-grid"><div class="qr-box">' + qrSvg(link, "QR code de la galerie " + g.title) + '</div>' +
+    '<section class="a-set"><div class="a-lab"><h2>QR code et partage</h2><p>Le QR code ouvre directement la galerie avec le code des invités : les proches peuvent le scanner sans connaître le code des clients. La carte s\'imprime en 10 × 15 cm pour la glisser dans un remerciement.</p></div><div class="a-panel">' +
+      (g.owner_code ? '<div class="qr-grid"><div class="qr-box">' + qrSvg(galleryLink(qrCode(g)), "QR code de la galerie " + g.title) + '<span class="a-meta">' + (g.guest_code ? "Code des invités : <b>" + esc(g.guest_code) + "</b>" : "Pas de code des invités : le QR code utilise celui des clients.") + "</span></div>" +
       '<div class="qr-acts"><button class="btn sm" type="button" data-a="card">Créer la carte à imprimer</button><button class="btn ghost sm" type="button" data-a="qrpng">Télécharger le QR seul</button><span class="a-meta" id="card-note" aria-live="polite"></span><img class="card-prev" id="card-prev" alt="Aperçu de la carte à imprimer" hidden></div></div>' : '<p class="a-warn">Enregistrez d\'abord un code des clients.</p>') +
       '<div class="a-f"><span class="l">Aperçu quand le lien est envoyé par message</span>' + shareCard(g) + "</div>" +
     "</div></section>" +
@@ -451,9 +453,9 @@ function makeCard(g) {
   else { ctx.font = '500 60px "Cormorant Garamond", Garamond, serif'; ctx.fillText("lau.rie", W / 2, 170); }
   fitFont(ctx, g.title, 300, "italic", 120, W - 200); ctx.fillText(g.title, W / 2, 400);
   ctx.font = '400 42px "Jost", "Futura", sans-serif'; ctx.fillStyle = "#57534B"; ctx.fillText("Vos photos vous attendent", W / 2, 490);
-  qrPaint(ctx, galleryLink(g.owner_code), (W - 760) / 2, 580, 760);
+  qrPaint(ctx, galleryLink(qrCode(g)), (W - 760) / 2, 580, 760);
   ctx.fillStyle = "#1B1A17"; ctx.font = '400 40px "Jost", "Futura", sans-serif'; ctx.fillText("Scannez pour ouvrir votre galerie", W / 2, 1450);
-  ctx.font = '500 56px "Jost", "Futura", sans-serif'; ctx.fillText("Code : " + g.owner_code, W / 2, 1545);
+  ctx.font = '500 56px "Jost", "Futura", sans-serif'; ctx.fillText("Code : " + qrCode(g), W / 2, 1545);
   ctx.font = '400 34px "Jost", "Futura", sans-serif'; ctx.fillStyle = "#57534B"; ctx.fillText(galleryLink().replace(/^https?:\/\//, ""), W / 2, 1625);
   return cv;
 }
@@ -1199,7 +1201,7 @@ $("a-main").addEventListener("click", async (e) => {
       $("card-prev").src = cv.toDataURL("image/png"); $("card-prev").hidden = false;
       downloadCanvas(cv, "carte-galerie-" + initials(g.title).toLowerCase() + ".png", "Carte prête : 1 200 × 1 800 px, à imprimer en 10 × 15 cm.");
     }
-    else if (a === "qrpng") { const cv = document.createElement("canvas"); cv.width = cv.height = 1000; qrPaint(cv.getContext("2d"), galleryLink(g.owner_code), 0, 0, 1000); downloadCanvas(cv, "qr-galerie-" + initials(g.title).toLowerCase() + ".png", "QR code téléchargé (1 000 × 1 000 px)."); }
+    else if (a === "qrpng") { const cv = document.createElement("canvas"); cv.width = cv.height = 1000; qrPaint(cv.getContext("2d"), galleryLink(qrCode(g)), 0, 0, 1000); downloadCanvas(cv, "qr-galerie-" + initials(g.title).toLowerCase() + ".png", "QR code téléchargé (1 000 × 1 000 px)."); }
     else if (a === "mailprev") { const mp = $("g-mail"); mp.hidden = !mp.hidden; b.setAttribute("aria-expanded", String(!mp.hidden)); b.textContent = mp.hidden ? "Voir l'e-mail" : "Masquer l'e-mail"; }
     else if (a === "gfilter") { gFilter = b.dataset.col; gShowAll = false; if (gPick) gPick = new Set([...gPick].filter((id) => shownPhotos().some((p) => p.id === id))); redrawPhotos(g); }
     else if (a === "pickmode") { gPick = gPick ? null : new Set(); gPickLast = null; redrawPhotos(g); }

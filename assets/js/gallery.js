@@ -1,5 +1,5 @@
 // Galerie client : accès par code, deux rôles (clients « owner », invités « guest »),
-// favorites, notes pour la retouche, photos masquées aux invités, sélection, avis, partage, téléchargements.
+// favorites, photos masquées aux invités, sélection, avis, partage, téléchargements.
 import {
   $, esc, store, session, toast, copy, fdate, daysTo, makeImg, mergeSite, slotRef, qrSvg,
   initSheets, openSheet, closeSheets, initTypo, saveBlob, reduce,
@@ -193,7 +193,6 @@ if (document.fonts) document.fonts.ready.then(() => fitTools());
 const HEART = '<svg viewBox="0 0 24 24" fill="FILL" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg>';
 const DL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>';
 const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 8.5 4.2 9.5 6-.4.8-1.3 2.1-2.6 3.4M6.6 7.6C4.6 8.9 3.2 10.8 2.5 12c1 1.8 4.5 6 9.5 6 1.6 0 3-.4 4.3-1.1M9.9 9.9a3 3 0 004.2 4.2"/></svg>';
-const NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16v4z"/></svg>';
 function toggleFav(i) {
   const id = P[i].id;
   if (!favs[id]) {
@@ -249,7 +248,7 @@ function render() {
   const L = list();
   grid.innerHTML = L.map((i) => {
     const p = P[i], f = !!favs[p.id], w = p.width || 3, h = p.height || 2;
-    const flags = (isOwner() && p.hidden ? '<span class="flag">' + EYE + "Masquée aux invités</span>" : "") + (isOwner() && NOTES[p.id] ? '<span class="flag">' + NOTE + "Note</span>" : "");
+    const flags = (isOwner() && p.hidden ? '<span class="flag">' + EYE + "Masquée aux invités</span>" : "");
     return '<figure class="tile' + (f ? " fav" : "") + (isOwner() && p.hidden ? " hid" : "") + '" data-i="' + i + '">' + (flags ? '<span class="flags">' + flags + "</span>" : "") +
       '<button class="open" type="button" aria-label="Agrandir la photo ' + esc(p.n) + '"><div class="ph" style="aspect-ratio:' + w + " / " + h + '"><img alt="' + esc(p.n) + '" src="' + esc(p.thumb || p.preview) + '" width="' + w + '" height="' + h + '" loading="lazy" decoding="async"></div></button>' +
       '<div class="acts">' + heartBtn(i, f) + (G.allow_download ? '<button class="round" type="button" data-act="dl" aria-label="Télécharger ' + esc(p.n) + '">' + DL + "</button>" : "") + "</div></figure>";
@@ -378,16 +377,16 @@ $("copy-link").onclick = () => copy("https://" + $("share-link").value, $("share
 $("send").onclick = async () => {
   if (!isOwner() || !G.allow_selection) { prepDl(); openSheet("s-dl"); $("dl-form").querySelector("input[value=fav]").checked = true; return; }
   const ids = P.filter((p, i) => favs[p.id] && canSee(i)).map((p) => p.id);
-  const notes = {};
+  const notes = {}; // notes écrites avant le retrait du bouton « Note » : elles repartent telles quelles, rien n'est perdu
   ids.forEach((id) => { if (NOTES[id]) notes[id] = NOTES[id]; });
   const btn = $("send");
   btn.disabled = true;
   try {
     await api({ action: "select", photo_ids: ids, notes });
-    const n = ids.length, nn = Object.keys(notes).length;
+    const n = ids.length;
     $("send-txt").textContent = LOCAL && CODE === "EXEMPLE"
       ? "C'est une galerie d'exemple : rien n'est envoyé. Dans votre vraie galerie, vos " + n + " favorites partent chez lau.rie en un geste."
-      : "Vos " + n + " favorite" + (n > 1 ? "s" : "") + (nn ? " (dont " + nn + " avec une note)" : "") + " sont arrivées chez lau.rie. Vous pouvez encore modifier votre choix tant que la retouche n'a pas commencé.";
+      : (n > 1 ? "Vos " + n + " favorites sont arrivées" : "Votre favorite est arrivée") + " chez lau.rie. Vos photos en haute définition vous seront transmises prochainement.";
     openSheet("s-send");
   } catch (e) {
     toast(e.message, 5000);
@@ -440,15 +439,10 @@ function drawLb() {
   $("lb-n").textContent = (li + 1) + " / " + LL.length;
   $("lb-cap").textContent = p.n + (p.collection ? ", " + p.collection.toLowerCase() : "");
   $("lb-fav").setAttribute("aria-pressed", String(f));
-  const note = isOwner() && NOTES[p.id];
-  $("lb-note").textContent = note ? "Note : " + NOTES[p.id] : "";
-  $("lb-note").className = "count" + (note ? " lb-notetext" : "");
-  $("lb-noteb").hidden = $("lb-hide").hidden = !isOwner() || !G.allow_selection && !LOCAL;
   $("lb-hide").hidden = !isOwner();
   $("lb-dl").hidden = !G.allow_download;
   $("lb-hide").setAttribute("aria-pressed", String(!!p.hidden));
   $("lb-hide").querySelector(".lbl").textContent = p.hidden ? "Masquée" : "Masquer";
-  $("lb-noteb").classList.toggle("on", !!NOTES[p.id]);
 }
 let lbFocus = null;
 function openLb(i) { LL = list(); li = Math.max(0, LL.indexOf(i)); lbFocus = document.activeElement; lb.hidden = false; document.documentElement.style.overflow = "hidden"; drawLb(); $("lb-x").focus(); }
@@ -466,24 +460,6 @@ $("lb-hide").onclick = async () => {
     toast(next ? "Photo masquée : vos invités ne la verront pas." : "Photo de nouveau visible pour vos invités.");
   } catch (e) { toast(e.message, 5000); }
 };
-let noteFor = null;
-$("lb-noteb").onclick = () => {
-  noteFor = P[LL[li]].id;
-  $("note-for").textContent = "Photo " + P[LL[li]].n;
-  $("nt-text").value = NOTES[noteFor] || "";
-  $("nt-del").hidden = !NOTES[noteFor];
-  openSheet("s-note");
-  $("nt-text").focus();
-};
-function saveNotes() { store.set(noteKey(), NOTES); }
-$("note-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const v = $("nt-text").value.trim();
-  if (v) NOTES[noteFor] = v.slice(0, 200); else delete NOTES[noteFor];
-  saveNotes(); closeSheets(); drawLb();
-  toast(v ? "Note enregistrée. Elle partira avec votre sélection." : "Note supprimée.");
-});
-$("nt-del").onclick = () => { delete NOTES[noteFor]; saveNotes(); closeSheets(); drawLb(); toast("Note supprimée."); };
 $("lb-dl").onclick = () => downloadOne(LL[li]);
 lb.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeLb();

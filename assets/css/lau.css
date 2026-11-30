@@ -1087,3 +1087,10 @@ nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 
 .a-hday li:first-child { border-top: 0; }
 .a-hday .t { font-variant-numeric: tabular-nums; font-size: 16px; }
 .a-hday .btn.sm { min-height: 36px; padding: 0 14px; }
+.qr-box .a-meta { display: block; padding: 6px 10px 8px; font-size: 12px; line-height: 1.35; }
+/* Fenêtres sur petit écran : les boutons passent à la ligne au lieu de sortir de la fenêtre */
+@media (max-width: 480px) {
+  .sheet .row { flex-wrap: wrap; }
+  .sheet .row .btn { flex: 1 1 auto; }
+}
+.qr-box .a-meta b { font-weight: 500; white-space: nowrap; }
