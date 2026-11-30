@@ -1048,3 +1048,23 @@ nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 
 .wed-txt h3 a { text-decoration: none; }
 .wed-more { justify-self: start; display: inline-flex; align-items: center; min-height: 32px; font-size: var(--t-small); text-underline-offset: 4px; }
 @media (prefers-reduced-motion: reduce) { .wed-ph img { transition: none; } .wed-ph:hover img { transform: none; } }
+
+/* ---------- Espace photographe : collections d'une galerie (filtre, rangement) ---------- */
+#g-colbar { display: grid; gap: 12px; margin: 8px 0 4px; }
+#g-colbar:empty { display: none; }
+.a-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.a-chip { min-height: 40px; padding: 8px 14px; border: 1px solid var(--line, #DCD6CA); border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.a-chip span { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.a-chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.a-chip[aria-pressed="true"] span { color: inherit; opacity: 0.75; }
+.a-chip:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
+.a-pickbar { position: sticky; top: 8px; z-index: 5; display: grid; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--paper-2, #ECE8E0); box-shadow: 0 10px 28px -22px rgba(27, 26, 23, 0.6); }
+.a-pickbar p { margin: 0; font-size: 14px; }
+.a-pickbar .a-acts { align-items: center; }
+.a-pickbar .a-in { flex: 1 1 200px; min-width: 0; }
+.a-photos.picking figure { cursor: pointer; }
+.a-photos.picking figure .ops, .a-photos.picking figure .drag { display: none; }
+.a-photos.picking figure::after { content: ""; position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(20, 18, 14, 0.35); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
+.a-photos.picking figure.picked { outline: 3px solid var(--olive); outline-offset: -3px; }
+.a-photos.picking figure.picked::after { background: var(--olive) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.a-photos.picking figure:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }

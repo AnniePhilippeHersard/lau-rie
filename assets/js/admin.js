@@ -283,6 +283,9 @@ function viewGaleries() {
       : '<div class="a-empty"><b>Aucune galerie pour l\'instant</b><span class="a-meta">Après une séance, créez une galerie et importez les photos : vos clients les reçoivent avec un code.</span></div>');
 }
 let gPhotos = [], gUrls = {}, gShowAll = false;
+// Collections (sous-dossiers d'une galerie) : nom saisi avant l'import (gardé même si la page se redessine),
+// filtre de la grille ("*" = toutes, "" = sans collection) et photos sélectionnées pour les ranger
+let gCol = {}, gFilter = "*", gPick = null, gPickLast = null, gPickTo = "";
 let gFavs = [];
 async function loadGalleryPhotos(g) {
   const [{ data, error }, fv] = await Promise.all([
@@ -304,16 +307,44 @@ function shareCard(g) {
   const u = coverUrl(g);
   return '<div class="share-card" id="g-card">' + (u ? '<img alt="" src="' + esc(u) + '">' : '<img alt="" src="partage.jpg">') + "<div><b>" + esc(g.title) + " · lau.rie</b><span>" + (g.nphotos ? g.nphotos + " photos à découvrir. " : "") + "Ouvrez avec le code reçu de votre photographe.</span><small>" + esc(siteBase().replace(/^https?:\/\//, "")) + "</small></div></div>";
 }
+const shownPhotos = () => gFilter === "*" ? gPhotos : gPhotos.filter((p) => (p.collection || "") === gFilter);
+const colNames = () => [...new Set(gPhotos.map((p) => p.collection).filter(Boolean))];
+// Barre des collections : filtre, renommage, rangement des photos
+function colsBar(g) {
+  const names = colNames(), dl = '<datalist id="g-cols">' + names.map((n) => '<option value="' + esc(n) + '">').join("") + "</datalist>";
+  if (g.archived_at || !gPhotos.length) return dl;
+  const none = gPhotos.filter((p) => !p.collection).length;
+  const chip = (key, label, n) => '<button type="button" class="a-chip" data-a="gfilter" data-col="' + esc(key) + '" aria-pressed="' + (gFilter === key) + '">' + esc(label) + " <span>" + n + "</span></button>";
+  const chips = names.length ? '<div class="a-chips" role="group" aria-label="Collections">' + chip("*", "Toutes", gPhotos.length) +
+    names.map((n) => chip(n, n, gPhotos.filter((p) => p.collection === n).length)).join("") + (none ? chip("", "Sans collection", none) : "") + "</div>" : "";
+  const acts = gPick ? "" : '<div class="a-acts">' + '<button class="btn ghost sm" type="button" data-a="pickmode">Ranger des photos</button>' +
+    (gFilter && gFilter !== "*" ? '<button class="btn ghost sm" type="button" data-a="colren">Renommer « ' + esc(gFilter) + " »</button>" : "") + "</div>";
+  const pick = gPick ? '<div class="a-pickbar"><p><b id="g-pickn">' + pickCount() + '</b> · Touchez les photos à ranger. Sur ordinateur, Maj + clic sélectionne toute une suite.</p>' +
+    '<div class="a-acts"><input class="a-in" id="gcol-to" list="g-cols" maxlength="60" placeholder="Nom de la collection" aria-label="Collection où ranger les photos" value="' + esc(gPickTo) + '">' +
+    '<button class="btn sm" type="button" data-a="pickmove">Ranger</button><button class="btn ghost sm" type="button" data-a="pickclear">Sortir de leur collection</button>' +
+    '<button class="btn ghost sm" type="button" data-a="pickall">Tout sélectionner</button><button class="btn ghost sm" type="button" data-a="pickmode">Terminer</button></div></div>' : "";
+  return dl + chips + acts + pick;
+}
+const pickCount = () => { const n = gPick ? gPick.size : 0; return n + " photo" + (n > 1 ? "s" : "") + " sélectionnée" + (n > 1 ? "s" : ""); };
+function redrawPhotos(g) { const b = $("g-colbar"); if (b) b.innerHTML = colsBar(g); $("g-photos").innerHTML = photoGrid(g); }
+// Range des photos dans une collection (null : sans collection), par lots
+async function setCollection(g, ids, name) {
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await sb.from("photos").update({ collection: name }).eq("gallery_id", g.id).in("id", ids.slice(i, i + 200));
+    if (error) throw error;
+  }
+  const set = new Set(ids); gPhotos.forEach((p) => { if (set.has(p.id)) p.collection = name; });
+}
 function photoGrid(g) {
   if (g.archived_at) return '<p class="a-warn">Galerie archivée le ' + fdate(g.archived_at) + " : ses aperçus ont été supprimés pour libérer de l'espace. La sélection, les notes et les noms de fichiers sont gardés. Pour la rouvrir, prolongez la date « En ligne jusqu'au », enregistrez, puis réimportez le même dossier depuis Lightroom : chaque photo retrouve sa place.</p>";
   const sel = SEL[g.id], picked = new Set(sel ? sel.photo_ids : []), notes = (sel && sel.notes) || {};
-  const list = gShowAll ? gPhotos : gPhotos.slice(0, 60);
-  return (gPhotos.length ? '<div class="cs a-photos" data-sort="photos">' + list.map((p) =>
-    '<figure data-sortid="' + p.id + '" data-pid="' + p.id + '"' + (p.id === g.cover_photo_id ? ' class="is-cover"' : "") + '><img alt="' + esc(p.filename) + '" loading="lazy" src="' + esc(gUrls[gKey(p)] || "") + '">' +
+  const all = shownPhotos(), list = gShowAll || gPick ? all : all.slice(0, 60);
+  return (gPhotos.length ? '<div class="cs a-photos' + (gPick ? " picking" : "") + '" data-sort="photos">' + list.map((p) =>
+    '<figure data-sortid="' + p.id + '" data-pid="' + p.id + '"' + (gPick ? ' data-a="pickph" role="checkbox" tabindex="0" aria-checked="' + gPick.has(p.id) + '" aria-label="' + esc(p.filename) + '"' : "") + ' class="' + (p.id === g.cover_photo_id ? "is-cover" : "") + (gPick && gPick.has(p.id) ? " picked" : "") + '"><img alt="' + esc(p.filename) + '" loading="lazy" src="' + esc(gUrls[gKey(p)] || "") + '">' +
     (picked.has(p.id) ? '<span class="h" title="Choisie par les clients">' + HEART + "</span>" : "") +
     (p.hidden_from_guests ? '<span class="tag">Masquée</span>' : notes[p.id] ? '<span class="tag">Note</span>' : "") +
     '<span class="ops"><button type="button" data-a="cover" data-pid="' + p.id + '" aria-label="Choisir comme couverture : ' + esc(p.filename) + '">' + (p.id === g.cover_photo_id ? "Couverture" : "Couv.") + '</button><button type="button" data-a="focusph" data-pid="' + p.id + '" aria-label="Point important : ' + esc(p.filename) + '" title="Point important">◎</button><button type="button" data-a="delphoto" data-pid="' + p.id + '" aria-label="Supprimer ' + esc(p.filename) + '">×</button></span>' + dragBtn(p.filename) + '</figure>').join("") + "</div>" +
-    (!gShowAll && gPhotos.length > 60 ? '<div><button class="btn ghost sm" type="button" data-a="showall">Afficher les ' + gPhotos.length + " photos</button></div>" : "")
+    (!gShowAll && !gPick && all.length > 60 ? '<div><button class="btn ghost sm" type="button" data-a="showall">Afficher les ' + all.length + " photos</button></div>" : "")
     : '<p class="a-meta">Aucune photo pour l\'instant.</p>');
 }
 // Photos les plus aimées : cœurs des clients et des invités, comptés anonymement
@@ -378,12 +409,13 @@ function viewGallery(g) {
     '<div class="a-save"><button class="btn" type="button" data-a="save">Enregistrer</button><span class="a-note" id="a-saved" aria-live="polite"></span></div>' +
     topLoved() +
     '<section class="a-set"><div class="a-lab"><h2>Photos</h2><p>Importez les JPEG exportés de Lightroom : le site en fait des aperçus légers (2 048 px). Les originaux restent sur votre ordinateur.</p></div><div class="a-panel">' +
-      '<div class="ct-two"><div class="a-f"><label for="g-col">Collection (facultatif) ' + hlp("Pour ranger les photos par moment : Préparatifs, Cérémonie, Soirée… Écrivez le nom avant d'importer les photos de ce moment.") + '</label><input class="a-in" id="g-col" maxlength="60" placeholder="Par exemple : Cérémonie"></div>' +
+      '<div class="ct-two"><div class="a-f"><label for="g-col">Collection (facultatif) ' + hlp("Pour ranger les photos par moment : Préparatifs, Cérémonie, Soirée… Écrivez le nom avant d'importer les photos de ce moment. Un dossier qui contient des sous-dossiers (un par moment) crée une collection par sous-dossier. Pour changer des photos de collection : « Ranger des photos », sous la liste des collections.") + '</label><input class="a-in" id="g-col" maxlength="60" list="g-cols" placeholder="Par exemple : Cérémonie" value="' + esc(gCol[g.id] || "") + '"></div>' +
       '<label class="a-sw" style="align-self:end"><span>Ajouter « © lau.rie » sur les aperçus</span><input type="checkbox" id="g-wm"></label></div>' +
       '<label class="drop"><input type="file" multiple accept="image/jpeg,image/png,image/webp" data-a="files" aria-label="Ajouter des photos"><b>Ajouter des photos</b><span>Glissez ici les photos ou le dossier exporté de Lightroom, ou touchez pour choisir</span></label>' +
       '<p class="a-meta"><label class="linkbtn" style="cursor:pointer">Choisir un dossier entier<input type="file" webkitdirectory multiple data-a="files" hidden></label> · Si la connexion coupe, relancez le même import : les photos déjà envoyées sont ignorées.</p>' +
       (THUMB_COL && !g.archived_at && gPhotos.some((p) => !p.thumb_path) ? '<div class="a-light" id="g-thumbs-btn"><p class="a-meta">Cette galerie charge encore les grandes photos dans la grille. Créez des miniatures : elle s\'ouvrira plus vite chez vos clients et consommera environ 6 fois moins de données.</p><button class="btn sm" type="button" data-a="mkthumbs">Alléger la galerie</button></div>' : "") +
       '<p class="a-meta" id="g-thumbs" aria-live="polite"></p>' +
+      '<div id="g-colbar">' + colsBar(g) + "</div>" +
       '<p class="a-meta" id="g-count" aria-live="polite">' + g.nphotos + " photos" + (nf ? ", " + nf + " favorite" + (nf > 1 ? "s" : "") + " choisie" + (nf > 1 ? "s" : "") + " par les clients" : "") + "</p>" +
       '<div id="g-photos">' + photoGrid(g) + "</div>" +
     "</div></section>" +
@@ -494,10 +526,20 @@ async function uploadGalleryFiles(g, files) {
   // Galerie archivée : une photo au même nom reprend sa place (sélection, notes et ordre gardés)
   const archived = !!g.archived_at, byName = new Map(gPhotos.map((p) => [String(p.filename).toLowerCase(), p]));
   const have = archived ? new Set() : new Set(byName.keys());
-  const todo = ok.filter((f) => !have.has(f.name.slice(0, 255).toLowerCase())).sort((a, b) => natural.compare(a.name, b.name));
+  // Collection de chaque photo : le nom saisi, sinon le sous-dossier d'où elle vient
+  const typed = $("g-col").value.trim().slice(0, 60) || null, sub = typed ? null : subfolderCols(ok);
+  const colOf = new Map(ok.map((f, i) => [f, typed || (sub && sub[i]) || null]));
+  const pathOf = (f) => f.webkitRelativePath || f._path || f.name;
+  const todo = ok.filter((f) => !have.has(f.name.slice(0, 255).toLowerCase())).sort((a, b) => natural.compare(pathOf(a), pathOf(b)));
   const skipped = ok.length - todo.length;
-  if (!todo.length) { importNote("Ces " + ok.length + " photos sont déjà dans la galerie."); return; }
-  const coll = $("g-col").value.trim() || null, wm = $("g-wm").checked ? "© lau.rie" : null;
+  // Photos déjà présentes : elles ne sont pas renvoyées, mais rangées dans la collection demandée
+  const regroup = new Map();
+  if (!archived) ok.forEach((f) => { const c = colOf.get(f), p = byName.get(f.name.slice(0, 255).toLowerCase()); if (c && p && p.collection !== c) { if (!regroup.has(c)) regroup.set(c, []); regroup.get(c).push(p.id); } });
+  let moved = 0;
+  for (const [c, ids] of regroup) { try { await setCollection(g, ids, c); moved += ids.length; } catch (e) { console.error(e); } }
+  const movedTxt = moved ? moved + " photo" + (moved > 1 ? "s" : "") + " déjà présente" + (moved > 1 ? "s" : "") + " rangée" + (moved > 1 ? "s" : "") + " dans " + [...regroup.keys()].map((c) => "« " + esc(c) + " »").join(", ") : "";
+  if (!todo.length) { if (moved) redrawPhotos(g); importNote(moved ? movedTxt + "." : "Ces " + ok.length + " photos sont déjà dans la galerie."); return; }
+  const wm = $("g-wm").checked ? "© lau.rie" : null;
   let pos = gPhotos.reduce((m, p) => Math.max(m, (p.position ?? -1) + 1), 0);
   const queue = todo.map((file) => ({ file, pos: pos++, old: archived ? byName.get(file.name.slice(0, 255).toLowerCase()) : null }));
   const failed = [], t0 = Date.now();
@@ -517,7 +559,7 @@ async function uploadGalleryFiles(g, files) {
     });
     await put(path, prev.blob);
     if (THUMB_COL) await put(tpath, th.blob);
-    const row = { id: pid, gallery_id: g.id, preview_path: path, filename: file.name.slice(0, 255), width: prev.width, height: prev.height, position: pos, collection: coll };
+    const row = { id: pid, gallery_id: g.id, preview_path: path, filename: file.name.slice(0, 255), width: prev.width, height: prev.height, position: pos, collection: colOf.get(file) || null };
     if (THUMB_COL) row.thumb_path = tpath;
     if (old) {
       const upd = { preview_path: path, width: prev.width, height: prev.height, ...(row.thumb_path ? { thumb_path: tpath } : {}) };
@@ -554,21 +596,32 @@ async function uploadGalleryFiles(g, files) {
     if (!error) { g.archived_at = null; await go("galeries", g.id); toast("Galerie rouverte : " + (todo.length - failed.length) + " photos réimportées."); return; }
   }
   gPhotos.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  $("g-photos").innerHTML = photoGrid(g);
+  redrawPhotos(g);
   const n = todo.length - failed.length;
-  importNote(gPhotos.length + " photos. " + n + " importée" + (n > 1 ? "s" : "") +
+  const made = [...new Set(todo.map((f) => colOf.get(f)).filter(Boolean))];
+  importNote(gPhotos.length + " photos. " + n + " importée" + (n > 1 ? "s" : "") + (made.length ? " dans " + made.map((c) => "« " + esc(c) + " »").join(", ") : "") + (moved ? ", " + movedTxt : "") +
     (skipped ? ", " + skipped + " déjà présente" + (skipped > 1 ? "s" : "") + " ignorée" + (skipped > 1 ? "s" : "") : "") +
     (refused ? ", " + refused + " fichier" + (refused > 1 ? "s" : "") + " non photo ignoré" + (refused > 1 ? "s" : "") : "") +
     (failed.length ? '. <b class="a-warn">' + failed.length + " en échec</b> (" + esc(failed.slice(0, 3).join(", ")) + (failed.length > 3 ? "…" : "") + ") : relancez le même import, seules les photos manquantes seront envoyées." : "."));
 }
 
+// Sous-dossiers d'un dossier importé : une collection par sous-dossier (Lightroom : un dossier par moment).
+// Le dossier commun à toutes les photos est ignoré ; une photo posée à sa racine n'a pas de collection.
+function subfolderCols(files) {
+  const dirs = files.map((f) => String(f.webkitRelativePath || f._path || "").replace(/^\/+/, "").split("/").slice(0, -1));
+  if (!dirs.some((d) => d.length)) return null;
+  let k = 0;
+  while (dirs.every((d) => d.length > k && d[k] === dirs[0][k])) k++;
+  const cols = dirs.map((d) => (d[k] || "").trim().slice(0, 60) || null);
+  return cols.some(Boolean) ? cols : null;
+}
 // Glisser un dossier entier depuis le Finder ou l'Explorateur
 async function filesFromDrop(dt) {
   const entries = [...(dt.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
   if (!entries.some((e) => e.isDirectory)) return [...dt.files];
   const out = [];
   const walk = async (entry) => {
-    if (entry.isFile) out.push(await new Promise((res, rej) => entry.file(res, rej)));
+    if (entry.isFile) { const f = await new Promise((res, rej) => entry.file(res, rej)); f._path = entry.fullPath; out.push(f); }
     else if (entry.isDirectory) {
       const reader = entry.createReader();
       let batch;
@@ -1055,7 +1108,7 @@ function draw() {
 }
 // Modifications non enregistrées : bandeau « Enregistrer » et alerte avant de quitter
 const DIRTY = new Set();
-const SAVE_OF = (id) => !id ? null : /^g-(?!link$)/.test(id) ? "save" : /^(s-|p-)/.test(id) ? "savesite" : /^l-/.test(id) ? "savelegal" : /^m-/.test(id) ? "savetpl" : /^rp-/.test(id) ? "savereplies" : /^st-/.test(id) ? "savestore" : /^q-(?!pick$)/.test(id) ? "qsave" : null;
+const SAVE_OF = (id) => !id ? null : /^g-(?!link$|col$)/.test(id) ? "save" : /^(s-|p-)/.test(id) ? "savesite" : /^l-/.test(id) ? "savelegal" : /^m-/.test(id) ? "savetpl" : /^rp-/.test(id) ? "savereplies" : /^st-/.test(id) ? "savestore" : /^q-(?!pick$)/.test(id) ? "qsave" : null;
 function dirtySync() {
   const bar = $("a-dirty"); if (!bar) return;
   bar.hidden = !DIRTY.size;
@@ -1077,7 +1130,7 @@ $("a-dirty-save").addEventListener("click", () => {
 
 async function go(t, id) {
   if (!leaveOk()) return;
-  tab = t; openId = id || null; gShowAll = false; moreOpen = false;
+  tab = t; openId = id || null; gShowAll = false; moreOpen = false; gFilter = "*"; gPick = null; gPickLast = null;
   if (t === "galeries" && openId) {
     $("a-main").innerHTML = '<p class="a-meta">Chargement de la galerie…</p>';
     try { await loadGalleryPhotos(galById(openId)); } catch (e) { toast(errMsg(e)); }
@@ -1147,13 +1200,41 @@ $("a-main").addEventListener("click", async (e) => {
     }
     else if (a === "qrpng") { const cv = document.createElement("canvas"); cv.width = cv.height = 1000; qrPaint(cv.getContext("2d"), galleryLink(g.owner_code), 0, 0, 1000); downloadCanvas(cv, "qr-galerie-" + initials(g.title).toLowerCase() + ".png", "QR code téléchargé (1 000 × 1 000 px)."); }
     else if (a === "mailprev") { const mp = $("g-mail"); mp.hidden = !mp.hidden; b.setAttribute("aria-expanded", String(!mp.hidden)); b.textContent = mp.hidden ? "Voir l'e-mail" : "Masquer l'e-mail"; }
-    else if (a === "showall") { gShowAll = true; $("g-photos").innerHTML = photoGrid(g); }
+    else if (a === "gfilter") { gFilter = b.dataset.col; gShowAll = false; if (gPick) gPick = new Set([...gPick].filter((id) => shownPhotos().some((p) => p.id === id))); redrawPhotos(g); }
+    else if (a === "pickmode") { gPick = gPick ? null : new Set(); gPickLast = null; redrawPhotos(g); }
+    else if (a === "pickph") {
+      const ids = shownPhotos().map((p) => p.id), id = b.dataset.pid, on = !gPick.has(id);
+      const span = e.shiftKey && gPickLast && ids.includes(gPickLast) ? ids.slice(Math.min(ids.indexOf(gPickLast), ids.indexOf(id)), Math.max(ids.indexOf(gPickLast), ids.indexOf(id)) + 1) : [id];
+      span.forEach((x) => { if (on) gPick.add(x); else gPick.delete(x); const f = $("g-photos").querySelector('[data-pid="' + x + '"]'); if (f) { f.classList.toggle("picked", on); f.setAttribute("aria-checked", String(on)); } });
+      gPickLast = id; $("g-pickn").textContent = pickCount();
+    }
+    else if (a === "pickall") { const ids = shownPhotos().map((p) => p.id), allOn = ids.every((x) => gPick.has(x)); ids.forEach((x) => (allOn ? gPick.delete(x) : gPick.add(x))); redrawPhotos(g); }
+    else if (a === "pickmove" || a === "pickclear") {
+      if (!gPick.size) { toast("Touchez d'abord les photos à ranger."); return; }
+      const name = a === "pickclear" ? null : $("gcol-to").value.trim().slice(0, 60);
+      if (a === "pickmove" && !name) { toast("Écrivez le nom de la collection (ou choisissez-en une)."); $("gcol-to").focus(); return; }
+      const n = gPick.size;
+      await setCollection(g, [...gPick], name);
+      gPick = null; gPickLast = null;
+      if (gFilter !== "*" && !gPhotos.some((p) => (p.collection || "") === gFilter)) gFilter = "*";
+      redrawPhotos(g);
+      toast(n + " photo" + (n > 1 ? "s" : "") + (name ? " rangée" + (n > 1 ? "s" : "") + " dans « " + name + " »." : " sortie" + (n > 1 ? "s" : "") + " de leur collection."));
+    }
+    else if (a === "colren") {
+      const old = gFilter, nv = prompt("Nouveau nom de la collection « " + old + " » (laissez vide pour la retirer : les photos restent dans la galerie) :", old);
+      if (nv === null || nv.trim() === old) return;
+      const name = nv.trim().slice(0, 60) || null;
+      await setCollection(g, gPhotos.filter((p) => p.collection === old).map((p) => p.id), name);
+      gFilter = name || "*"; if (gCol[g.id] === old) gCol[g.id] = name || "";
+      redrawPhotos(g); toast(name ? "Collection renommée en « " + name + " »." : "Collection retirée.");
+    }
+    else if (a === "showall") { gShowAll = true; redrawPhotos(g); }
     else if (a === "cover") {
       const p = gPhotos.find((x) => x.id === b.dataset.pid);
       const { error } = await sb.from("galleries").update({ cover_photo_id: p.id }).eq("id", g.id);
       if (error) throw error;
       g.cover_photo_id = p.id; g.cover = { preview_path: p.preview_path, thumb_path: p.thumb_path }; COVERS[gKey(p)] = gUrls[gKey(p)];
-      $("g-photos").innerHTML = photoGrid(g); $("g-card").outerHTML = shareCard(g); toast("Couverture changée.");
+      redrawPhotos(g); $("g-card").outerHTML = shareCard(g); toast("Couverture changée.");
     }
     else if (a === "delphoto") {
       const p = gPhotos.find((x) => x.id === b.dataset.pid);
@@ -1167,7 +1248,7 @@ $("a-main").addEventListener("click", async (e) => {
       }
       gPhotos = gPhotos.filter((x) => x.id !== p.id); g.nphotos = gPhotos.length;
       if (g.cover_photo_id === p.id) { g.cover_photo_id = null; g.cover = null; }
-      $("g-photos").innerHTML = photoGrid(g); noteA("g-count", gPhotos.length + " photos." + (TRASH !== null ? " Photo mise à la corbeille (30 jours pour la restaurer)." : ""));
+      redrawPhotos(g); noteA("g-count", gPhotos.length + " photos." + (TRASH !== null ? " Photo mise à la corbeille (30 jours pour la restaurer)." : ""));
     }
     else if (a === "delgal") {
       if (TRASH !== null) {
@@ -1377,6 +1458,8 @@ async function saveGallery(g) {
 
 $("a-main").addEventListener("input", (e) => {
   const id = e.target.id;
+  if (id === "g-col") gCol[openId] = e.target.value;
+  if (id === "gcol-to") gPickTo = e.target.value;
   markDirty(SAVE_OF(id));
   if (/^q-l\d+-(qty|unit)$|^q-deposit$/.test(id)) qLive();
   if (id === "s-seot" || id === "s-seod") {
@@ -1598,7 +1681,7 @@ async function makeThumbs(g) {
     }));
   } finally { IMPORTING--; }
   if (g.cover) { const c = gPhotos.find((p) => p.id === g.cover_photo_id); if (c && c.thumb_path) { g.cover.thumb_path = c.thumb_path; COVERS[c.thumb_path] = gUrls[c.thumb_path]; } }
-  $("g-photos").innerHTML = photoGrid(g);
+  redrawPhotos(g);
   noteA("g-thumbs", !THUMB_COL ? "Exécutez d'abord le 7e fichier SQL dans Supabase." : failed ? (done - failed) + " miniatures créées, " + failed + " en échec : relancez." : "Galerie allégée : " + done + " miniatures créées.");
   if (!failed && THUMB_COL) { const bx = $("g-thumbs-btn"); if (bx) bx.remove(); }
 }
@@ -1762,6 +1845,11 @@ async function callGalleryFn(body) {
   return data;
 }
 
+// Mode « Ranger des photos » : Espace ou Entrée sélectionne la photo qui a le focus
+$("a-main").addEventListener("keydown", (e) => {
+  const f = e.target.closest && e.target.closest('[data-a="pickph"]');
+  if (f && (e.key === " " || e.key === "Enter")) { e.preventDefault(); f.click(); }
+});
 // --- Tri par glisser-déposer (souris, doigt, ou flèches du clavier sur la poignée)
 let sortTimer = null;
 function sortItems(box) { return [...box.querySelectorAll(":scope > [data-sortid]")]; }
@@ -1795,7 +1883,9 @@ async function sortDone(box) {
   const ids = sortItems(box).map((x) => x.dataset.sortid), kind = box.dataset.sort;
   try {
     if (kind === "photos") {
-      const g = galById(openId), shown = new Set(ids), order = ids.concat(gPhotos.filter((p) => !shown.has(p.id)).map((p) => p.id));
+      // Seules les photos affichées changent d'ordre, aux places qu'elles occupaient (grille filtrée ou partielle)
+      const g = galById(openId), shown = new Set(ids), q = [...ids];
+      const order = gPhotos.map((p) => (shown.has(p.id) ? q.shift() : p.id));
       const { error } = await sb.rpc("reorder_photos", { p_gallery: g.id, p_ids: order });
       if (error) throw error;
       const byId = Object.fromEntries(gPhotos.map((p) => [p.id, p]));
