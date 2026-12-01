@@ -2,7 +2,7 @@
 import {
   $, esc, euro, toast, copy, fdate, daysTo, addDays, ymd, makeImg, mergeSite, slotRef, SLOT_DEF, SLOT_LABELS,
   LEGAL_REQ, usesDemoPhotos, fillTpl, qrSvg, qrPaint, logoImage, initSheets, openSheet, closeSheets, initTypo,
-  saveBlob, EMAIL, DEMO_DIMS,
+  saveBlob, EMAIL, DEMO_DIMS, onQuote,
 } from "./core.js";
 import { DEMO, getClient, publicUrl, galleryLink, siteBase, libraryOf, callFn } from "./api.js";
 
@@ -984,8 +984,8 @@ function viewSite() {
       '<div class="a-f"><label for="s-kick">Ligne au-dessus du titre</label><input class="a-in" id="s-kick" maxlength="80" value="' + esc(SITE.kicker || "") + '" aria-describedby="s-kick-h"><span class="a-meta" id="s-kick-h">Votre métier et vos villes, en petites capitales. Google la lit : gardez « photographe mariage » et les villes.</span></div>' +
       '<div class="a-f"><label for="s-lede">Phrase sous le titre</label><textarea class="a-in" id="s-lede" rows="3" maxlength="300">' + esc(SITE.lede) + "</textarea></div>" +
     "</div></section>" +
-    '<section class="a-set"><div class="a-lab"><h2>Tarifs</h2><p>Une ligne par formule. Le prix s\'écrit en euros, sans le symbole.</p></div><div class="a-panel" id="s-prices">' +
-      SITE.prices.map((p, i) => '<div class="a-3"><div class="a-f"><label for="p-n' + i + '">Formule</label><input class="a-in" id="p-n' + i + '" maxlength="40" value="' + esc(p.name) + '"></div><div class="a-f"><label for="p-d' + i + '">Ce qui est compris</label><textarea class="a-in a-short" id="p-d' + i + '" maxlength="200" rows="2">' + esc(p.detail) + '</textarea></div><div class="a-f"><label for="p-p' + i + '">Prix</label><div class="a-join"><input class="a-in" id="p-p' + i + '" inputmode="numeric" value="' + (p.price || "") + '"><button type="button" data-a="delprice" data-i="' + i + '" aria-label="Retirer la formule ' + esc(p.name) + '">×</button></div></div></div>').join("") +
+    '<section class="a-set"><div class="a-lab"><h2>Tarifs</h2><p>Une carte par formule, dans l\'ordre où elles apparaissent sur le site. Les formules dont le nom contient « mariage » s\'affichent « Sur devis ».</p></div><div class="a-panel" id="s-prices">' +
+      SITE.prices.map(priceCard).join("") +
       '<div><button class="btn ghost sm" type="button" data-a="addprice">Ajouter une formule</button></div>' +
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Contact</h2><p>L\'adresse affichée sur le site et utilisée pour répondre aux clients.</p></div><div class="a-panel">' +
@@ -1002,9 +1002,32 @@ function viewSite() {
     "</div></section>" +
     '<div class="a-save"><button class="btn" type="button" data-a="savesite">Enregistrer</button><span class="a-note" id="a-saved" aria-live="polite"></span></div>';
 }
+const PDETAIL_MAX = 400;
+// Une formule : nom, prix, ce qui est compris (le champ s'agrandit pour montrer tout le texte)
+let pOpen = []; // formules ouvertes pour être modifiées (même ordre que SITE.prices)
+const priceShort = (p) => (onQuote(p) ? "Sur devis" : p.price ? euro(p.price) : "Prix à indiquer");
+function priceCard(p, i) {
+  const q = onQuote(p), d = String(p.detail || ""), n = SITE.prices.length;
+  return '<details class="a-fcard" data-pi="' + i + '"' + (pOpen[i] ? " open" : "") + '><summary><span class="a-fnum" aria-hidden="true">' + (i + 1) + "</span>" +
+    '<span class="a-fsum"><b id="p-sn' + i + '">' + esc(p.name || "Formule sans nom") + '</b><span id="p-sd' + i + '">' + esc(d || "Ce qui est compris : à écrire") + "</span></span>" +
+    '<span class="a-fpr" id="p-sp' + i + '">' + esc(priceShort(p)) + "</span></summary>" +
+    '<div class="a-fbody"><div class="a-frow"><div class="a-f"><label for="p-n' + i + '">Nom</label><input class="a-in" id="p-n' + i + '" maxlength="40" value="' + esc(p.name) + '"></div>' +
+    '<div class="a-f a-fprice"><label for="p-p' + i + '">Prix</label><div class="a-eur"><input class="a-in" id="p-p' + i + '" inputmode="numeric" value="' + (p.price || "") + '" aria-describedby="p-q' + i + '"><span aria-hidden="true">€</span></div></div></div>' +
+    '<p class="a-meta a-fquote" id="p-q' + i + '"' + (q ? "" : " hidden") + ">Formule de mariage : le site affiche « Sur devis ». Le prix sert seulement à vos devis.</p>" +
+    '<div class="a-f"><div class="a-flab"><label for="p-d' + i + '">Ce qui est compris</label><span class="a-meta a-fcnt" id="p-c' + i + '">' + d.length + " / " + PDETAIL_MAX + '</span></div><textarea class="a-in a-grow" id="p-d' + i + '" maxlength="' + PDETAIL_MAX + '" rows="2">' + esc(d) + "</textarea></div>" +
+    '<div class="a-ffoot"><button class="a-flink" type="button" data-a="pup" data-i="' + i + '"' + (i ? "" : " disabled") + ' aria-label="Monter ' + esc(p.name) + '">↑ Monter</button>' +
+    '<button class="a-flink" type="button" data-a="pdown" data-i="' + i + '"' + (i < n - 1 ? "" : " disabled") + ' aria-label="Descendre ' + esc(p.name) + '">↓ Descendre</button>' +
+    '<button class="a-flink a-fdel" type="button" data-a="delprice" data-i="' + i + '" aria-label="Retirer la formule ' + esc(p.name) + '">Retirer</button></div></div></details>';
+}
+$("a-main").addEventListener("toggle", (e) => {
+  const d = e.target; if (!d.matches || !d.matches("details.a-fcard")) return;
+  pOpen[Number(d.dataset.pi)] = d.open; if (d.open) d.querySelectorAll("textarea.a-grow").forEach(grow);
+}, true);
+// Champ de texte qui grandit avec son contenu
+const grow = (t) => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; };
 function readSiteForm() {
   SITE.t1 = $("s-t1").value.trim() || SITE.t1; SITE.t2 = $("s-t2").value.trim(); SITE.lede = $("s-lede").value.trim(); SITE.kicker = $("s-kick").value.trim();
-  SITE.prices = SITE.prices.map((p, i) => ({ name: $("p-n" + i).value.trim() || p.name, detail: $("p-d" + i).value.trim(), price: parseInt($("p-p" + i).value.replace(/\D/g, ""), 10) || 0 }));
+  SITE.prices = SITE.prices.map((p, i) => ({ name: $("p-n" + i).value.trim() || p.name || "Nouvelle formule", detail: $("p-d" + i).value.trim(), price: parseInt($("p-p" + i).value.replace(/\D/g, ""), 10) || 0 }));
   const m = $("s-mail").value.trim(); if (EMAIL.test(m)) SITE.mail = m;
   const ig = $("s-ig").value.trim(); if (/^https:\/\//.test(ig)) SITE.ig = ig;
   const gw = $("s-gwrite").value.trim(), gr = $("s-gread").value.trim();
@@ -1105,6 +1128,7 @@ function draw() {
     : tab === "demandes" ? viewDemandes() : tab === "portfolio" ? viewPortfolio() : tab === "site" ? viewSite() : tab === "avis" ? viewAvis() : viewReglages();
   const mo = $("g-more"); if (mo) moreOpen = mo.open;
   $("a-main").innerHTML = html;
+  $("a-main").querySelectorAll("textarea.a-grow").forEach(grow);
   navSync();
 }
 // Modifications non enregistrées : bandeau « Enregistrer » et alerte avant de quitter
@@ -1332,8 +1356,19 @@ $("a-main").addEventListener("click", async (e) => {
       await sb.from("reviews").delete().eq("id", REVS[Number(b.dataset.i)].id);
       await loadReviews(); draw(); noteA("a-note", "Message supprimé.");
     }
-    else if (a === "addprice") { readSiteForm(); SITE.prices.push({ name: "Nouvelle formule", detail: "", price: 0 }); draw(); noteA("a-saved", "Pensez à enregistrer."); }
-    else if (a === "delprice") { readSiteForm(); SITE.prices.splice(Number(b.dataset.i), 1); draw(); noteA("a-saved", "Formule retirée. Pensez à enregistrer."); }
+    else if (a === "addprice") { readSiteForm(); SITE.prices.push({ name: "", detail: "", price: 0 }); pOpen[SITE.prices.length - 1] = true; draw(); const k = SITE.prices.length - 1; $("p-n" + k).focus(); noteA("a-saved", "Pensez à enregistrer."); }
+    else if (a === "delprice") {
+      readSiteForm(); const k = Number(b.dataset.i), nm = SITE.prices[k].name;
+      if (nm && !confirm("Retirer la formule « " + nm + " » ? Elle disparaîtra du site quand vous enregistrerez.")) return;
+      SITE.prices.splice(k, 1); pOpen.splice(k, 1); draw(); noteA("a-saved", "Formule retirée. Pensez à enregistrer.");
+    }
+    else if (a === "pup" || a === "pdown") {
+      readSiteForm(); const k = Number(b.dataset.i), t = a === "pup" ? k - 1 : k + 1, L = SITE.prices;
+      if (t < 0 || t >= L.length) return;
+      [L[k], L[t]] = [L[t], L[k]]; [pOpen[k], pOpen[t]] = [!!pOpen[t], !!pOpen[k]]; markDirty("savesite"); draw();
+      const nb = $("a-main").querySelector('[data-a="' + a + '"][data-i="' + t + '"]'); if (nb && !nb.disabled) nb.focus(); else $("p-n" + t).focus();
+      noteA("a-saved", "Ordre changé. Pensez à enregistrer.");
+    }
     else if (a === "savesite") { readSiteForm(); if (await saveSite()) { markClean("savesite"); draw(); noteA("a-saved", "Enregistré. Le site est à jour."); } }
     else if (a === "savelegal") {
       const sir = $("l-siret").value.replace(/\s/g, "");
@@ -1461,6 +1496,14 @@ async function saveGallery(g) {
 $("a-main").addEventListener("input", (e) => {
   const id = e.target.id;
   if (id === "g-col") gCol[openId] = e.target.value;
+  if (e.target.classList && e.target.classList.contains("a-grow")) grow(e.target);
+  let pm = id.match(/^p-d(\d+)$/); if (pm) $("p-c" + pm[1]).textContent = e.target.value.length + " / " + PDETAIL_MAX;
+  pm = id.match(/^p-([ndp])(\d+)$/);
+  if (pm) {
+    const k = pm[2], f = { name: $("p-n" + k).value.trim(), price: parseInt($("p-p" + k).value.replace(/\D/g, ""), 10) || 0 }, dd = $("p-d" + k).value.trim();
+    $("p-q" + k).hidden = !onQuote(f); $("p-sn" + k).textContent = f.name || "Formule sans nom"; $("p-sp" + k).textContent = priceShort(f);
+    $("p-sd" + k).textContent = dd || "Ce qui est compris : à écrire";
+  }
   if (id === "gcol-to") gPickTo = e.target.value;
   markDirty(SAVE_OF(id));
   if (/^q-l\d+-(qty|unit)$|^q-deposit$/.test(id)) qLive();

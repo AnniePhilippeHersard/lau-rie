@@ -1094,3 +1094,40 @@ nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 
   .sheet .row .btn { flex: 1 1 auto; }
 }
 .qr-box .a-meta b { font-weight: 500; white-space: nowrap; }
+
+/* ---------- Espace photographe : formules (Textes et tarifs) ---------- */
+#s-prices { gap: 0; }
+.a-fcard { border-top: 1px solid rgba(27, 26, 23, 0.09); }
+.a-fcard:first-child { border-top: 0; }
+.a-fcard summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 64px; padding: 10px 4px; cursor: pointer; list-style: none; }
+.a-fcard summary::-webkit-details-marker { display: none; }
+.a-fcard summary::after { content: ""; width: 8px; height: 8px; margin: 0 4px 3px 2px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform 200ms ease; }
+.a-fcard[open] summary::after { transform: rotate(-135deg); margin-bottom: -3px; }
+.a-fcard summary:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; border-radius: 10px; }
+.a-fnum { width: 28px; height: 28px; border-radius: 50%; background: var(--paper-2); display: grid; place-items: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.a-fsum { display: grid; gap: 2px; min-width: 0; }
+.a-fsum b { font-weight: 500; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-fsum span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-fcard[open] .a-fsum span { display: none; }
+.a-fpr { font-family: var(--f-display); font-size: 20px; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.a-fbody { display: grid; gap: 12px; margin: 0 0 14px; padding: 14px; border-radius: 14px; background: #fff; border: 1px solid rgba(27, 26, 23, 0.08); }
+.a-frow { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 10px; align-items: end; }
+.a-eur { position: relative; }
+.a-eur .a-in { padding-right: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.a-eur span { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.a-fquote { margin: -4px 0 0; }
+.a-flab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.a-fcnt { font-variant-numeric: tabular-nums; }
+textarea.a-in.a-grow { min-height: 64px; resize: vertical; overflow: hidden; line-height: 1.5; }
+.a-ffoot { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+.a-flink { min-height: 40px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: rgba(27, 26, 23, 0.3); }
+.a-flink:disabled { color: var(--muted); opacity: 0.45; cursor: default; text-decoration: none; }
+.a-flink:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; border-radius: 4px; }
+.a-fdel { margin-left: auto; color: #8A3B2E; text-decoration-color: rgba(138, 59, 46, 0.35); }
+#s-prices > div:last-child { padding-top: 14px; }
+@media (max-width: 560px) {
+  .a-fcard summary { gap: 10px; }
+  .a-fpr { font-size: 18px; }
+  .a-frow { grid-template-columns: minmax(0, 1fr) 112px; }
+}
+.a-flab label { font-size: 14px; font-weight: 500; }
