@@ -1060,8 +1060,7 @@ function viewCompte() {
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Espace de stockage</h2><p>Vos aperçus de galeries et les photos du site. Les originaux restent sur votre ordinateur : supprimer un aperçu ne fait rien perdre.</p></div><div class="a-panel">' + storageHtml() + "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Historique du site</h2><p>Chaque enregistrement des textes, tarifs ou réglages du site garde la version précédente (les 30 dernières). Vous pouvez la regarder ou y revenir.</p></div><div class="a-panel">' + historyHtml() + "</div></section>" +
-    '<section class="a-set"><div class="a-lab"><h2>Session</h2><p>Sur un appareil partagé, pensez à vous déconnecter.</p></div><div class="a-panel"><div><button class="btn ghost sm" type="button" data-a="logout">Se déconnecter</button></div></div></section>' +
-    '<section class="a-set"><div class="a-lab"><h2>Aide</h2><p>Le guide pas à pas explique la mise en ligne et chaque écran.</p></div><div class="a-panel"><p class="a-meta" style="color:var(--ink)">Le guide est dans le dossier du site : GUIDE-MISE-EN-LIGNE.md. Il couvre la création d\'une galerie, l\'envoi du code, le lien SwissTransfer et les e-mails automatiques.</p></div></section>';
+    '<section class="a-set"><div class="a-lab"><h2>Session</h2><p>Sur un appareil partagé, pensez à vous déconnecter.</p></div><div class="a-panel"><div><button class="btn ghost sm" type="button" data-a="logout">Se déconnecter</button></div></div></section>';
 }
 function mailPrev(subj, body) {
   const g = GAL.find((x) => x.expires_at) || { title: "Léa & Thomas", client_name: "Léa & Thomas", expires_at: addDays(ymd(new Date().toISOString()), 30), owner_code: "LT-7K4QX2" };
