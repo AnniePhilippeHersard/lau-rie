@@ -1131,3 +1131,17 @@ textarea.a-in.a-grow { min-height: 64px; resize: vertical; overflow: hidden; lin
   .a-frow { grid-template-columns: minmax(0, 1fr) 112px; }
 }
 .a-flab label { font-size: 14px; font-weight: 500; }
+
+/* ---------- Impression : le texte et les tarifs, sans menu, formulaires ni grandes photos ---------- */
+@media print {
+  @page { margin: 15mm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  .top, .drawer, .toast, .lb, .sheet, .skip, .prints, .ct-form, .ct-sec .ct-ph, .foot .bigname, .steps-ph, .pr-ph, .about-photo, .act, .btn, .icon-btn, .cols, .g-tools { display: none !important; }
+  .js .rv, .js .rv.on { opacity: 1 !important; transform: none !important; }
+  .sec, .hero .wrap { padding-top: 12pt !important; padding-bottom: 12pt !important; min-height: 0 !important; }
+  h1, h2, h3 { break-after: avoid; color: #000; }
+  .work, .step, .pr-panel, .quote, .form-c { break-inside: avoid; }
+  img { max-height: 70mm; width: auto; filter: grayscale(1); }
+  a { color: #000; text-decoration: underline; }
+  * { box-shadow: none !important; animation: none !important; transition: none !important; }
+}

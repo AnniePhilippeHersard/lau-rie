@@ -102,6 +102,8 @@ async function enter(u) {
   $("a-who").textContent = u.email || "";
   $("a-ini").textContent = (u.email || "L").charAt(0).toUpperCase();
   tab = "accueil"; openId = null;
+  // Les visites de l'équipe ne faussent pas les statistiques : appareil exclu d'Umami, sauf choix contraire
+  try { if (localStorage.getItem("lr-stats-me") !== "count") localStorage.setItem("umami.disabled", "1"); } catch { /* stockage bloqué */ }
   $("a-main").innerHTML = '<p class="a-meta">Chargement…</p>';
   try { await loadAll(); } catch (e) { toast("Chargement incomplet : " + errMsg(e), 6000); }
   draw();
@@ -811,6 +813,7 @@ function viewPortfolio() {
       '<label class="drop"><input type="file" multiple accept="image/jpeg,image/png,image/webp" data-a="pfiles" aria-label="Ajouter des photos au portfolio"><b>Ajouter des photos</b><span>Glissez-les ici ou touchez pour choisir</span></label>' +
       '<p class="a-meta" id="pf-count" aria-live="polite">' + PORT.length + " photo" + (PORT.length > 1 ? "s" : "") + "</p>" +
       (THUMB_COL && PORT.some((p) => !p.thumb_path && (p.width || 0) > PF_THUMB) ? '<div class="a-light" id="pf-thumbs-btn"><p class="a-meta">' + PORT.filter((p) => !p.thumb_path && (p.width || 0) > PF_THUMB).length + " photo(s) sans vignette : sur téléphone, le site charge encore la grande version. Créez les vignettes pour un accueil plus rapide.</p><button class=\"btn sm\" type=\"button\" data-a=\"pfthumbs\">Créer les vignettes</button></div>" : "") +
+      (needMid().length ? '<div class="a-light" id="pf-mids-btn"><p class="a-meta">' + needMid().length + " photo(s) du site encore chargées en grande taille (2 400 px). Allégez-les : le site sera plus rapide et plus économe, sans différence visible. Les originales sont gardées.</p><button class=\"btn sm\" type=\"button\" data-a=\"pfmids\">Alléger les photos du site</button></div>" : "") +
       (PORT.length ? '<div class="a-lib" data-sort="portfolio">' + PORT.map((p) => '<figure data-sortid="' + p.id + '" data-id="' + p.id + '">' + dragBtn("la photo") + '<img alt="" loading="lazy" src="' + esc(p.thumb || p.url) + '" style="object-position:' + posOf(p.focus_x, p.focus_y) + '"><input class="a-in" data-a="caption" data-id="' + p.id + '" maxlength="200" placeholder="Description (pour Google)" aria-label="Description de la photo" value="' + esc(p.caption || "") + '"><span class="a-lib-acts"><button type="button" class="linkbtn" data-a="focuspf" data-id="' + p.id + '">Point important</button><button type="button" class="linkbtn" data-a="delpf" data-id="' + p.id + '">Supprimer</button></span></figure>').join("") + "</div>" : "") +
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Séances</h2><p>Chacune a sa page, avec son texte et ses photos. Les six premières affichées apparaissent sur l\'accueil.</p></div><div class="a-panel">' +
@@ -845,8 +848,13 @@ $("pick-form").addEventListener("submit", (e) => {
 });
 // Photos du site : grande (2 400 px) + vignette (1 000 px) pour les petits emplacements et les téléphones
 const PF_THUMB = 1000;
-const withPfUrls = (x) => ({ ...x, url: publicUrl("portfolio", x.storage_path), thumb: x.thumb_path ? publicUrl("portfolio", x.thumb_path) : null });
+const withPfUrls = (x) => ({ ...x, url: publicUrl("portfolio", x.storage_path), thumb: x.thumb_path ? publicUrl("portfolio", x.thumb_path) : null, mid: x.mid_path ? publicUrl("portfolio", x.mid_path) : null });
 const pfThumbPath = (path, ext) => path.replace(/([^/]+)\.[^./]+$/, "t-$1") + "." + ext;
+// Taille intermédiaire des photos du site (9e migration) : c'est elle que le site charge le plus souvent
+const PF_MID = 1600;
+let MID_COL = true; // passe à false si la colonne n'existe pas encore
+const pfMidPath = (path, ext) => path.replace(/([^/]+)\.[^./]+$/, "m-$1") + "." + ext;
+const noMidCol = (e) => /mid_(path|width)/i.test(String(e && (e.message || e.details || "")));
 async function uploadPortfolio(files) {
   files = files.filter((f) => /^image\/(jpeg|png|webp)$/.test(f.type));
   if (!files.length) return;
@@ -854,8 +862,8 @@ async function uploadPortfolio(files) {
   for (const file of files) {
     noteA("pf-count", "Import : " + (n + 1) + " / " + files.length + "…");
     try {
-      const [prev, th] = await makeVariants(file, [{ max: 2400 }, { max: PF_THUMB, q: 0.78 }]);
-      const path = `${crypto.randomUUID()}.${prev.ext}`, tpath = pfThumbPath(path, th.ext);
+      const [prev, th, md] = await makeVariants(file, [{ max: 2400 }, { max: PF_THUMB, q: 0.78 }, { max: PF_MID, q: 0.8 }]);
+      const path = `${crypto.randomUUID()}.${prev.ext}`, tpath = pfThumbPath(path, th.ext), mpath = pfMidPath(path, md.ext);
       const { error: e1 } = await sb.storage.from("portfolio").upload(path, prev.blob, { contentType: prev.blob.type, cacheControl: CACHE });
       if (e1) throw e1;
       const rec = { storage_path: path, width: prev.width, height: prev.height, position: PORT.length };
@@ -863,7 +871,16 @@ async function uploadPortfolio(files) {
         const { error: et } = await sb.storage.from("portfolio").upload(tpath, th.blob, { contentType: th.blob.type, cacheControl: CACHE });
         if (!et) Object.assign(rec, { thumb_path: tpath, thumb_width: th.width });
       }
+      if (MID_COL && md.width < prev.width) {
+        const { error: em } = await sb.storage.from("portfolio").upload(mpath, md.blob, { contentType: md.blob.type, cacheControl: CACHE });
+        if (!em) Object.assign(rec, { mid_path: mpath, mid_width: md.width });
+      }
       let ins = await sb.from("portfolio").insert(rec).select("*").single();
+      if (ins.error && noMidCol(ins.error)) {
+        MID_COL = false; await sb.storage.from("portfolio").remove([mpath]);
+        delete rec.mid_path; delete rec.mid_width;
+        ins = await sb.from("portfolio").insert(rec).select("*").single();
+      }
       if (ins.error && noThumbCol(ins.error)) {
         THUMB_COL = false; await sb.storage.from("portfolio").remove([tpath]);
         delete rec.thumb_path; delete rec.thumb_width;
@@ -1083,8 +1100,13 @@ function viewCompte() {
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Espace de stockage</h2><p>Vos aperçus de galeries et les photos du site. Les originaux restent sur votre ordinateur : supprimer un aperçu ne fait rien perdre.</p></div><div class="a-panel">' + storageHtml() + "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Historique du site</h2><p>Chaque enregistrement des textes, tarifs ou réglages du site garde la version précédente (les 30 dernières). Vous pouvez la regarder ou y revenir.</p></div><div class="a-panel">' + historyHtml() + "</div></section>" +
+    '<section class="a-set"><div class="a-lab"><h2>Statistiques du site</h2><p>Les visites des pages publiques sont comptées par Umami, sans cookie. Les galeries et cet espace ne sont pas mesurés.</p></div><div class="a-panel">' +
+      '<div><a class="btn sm" href="https://cloud.umami.is/" target="_blank" rel="noopener">Ouvrir les statistiques</a></div>' +
+      '<label class="a-sw"><span>Ne pas compter mes visites sur cet appareil<small>Vos propres passages sur le site ne faussent pas les chiffres.</small></span><input type="checkbox" id="statsme"' + (statsMeOff() ? " checked" : "") + "></label>" +
+    "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Session</h2><p>Sur un appareil partagé, pensez à vous déconnecter.</p></div><div class="a-panel"><div><button class="btn ghost sm" type="button" data-a="logout">Se déconnecter</button></div></div></section>';
 }
+const statsMeOff = () => { try { return !!localStorage.getItem("umami.disabled"); } catch { return false; } };
 function mailPrev(subj, body) {
   const g = GAL.find((x) => x.expires_at) || { title: "Léa & Thomas", client_name: "Léa & Thomas", expires_at: addDays(ymd(new Date().toISOString()), 30), owner_code: "LT-7K4QX2" };
   return "<b>" + esc(fillTpl(subj, mailVars(g))) + "</b><pre>" + esc(fillTpl(body, mailVars(g))) + "</pre>";
@@ -1312,7 +1334,7 @@ $("a-main").addEventListener("click", async (e) => {
       if (!confirm(used ? "Cette photo est utilisée sur le site (séance, accueil ou avis). La supprimer quand même ?" : "Supprimer cette photo du portfolio ?")) return;
       const { error } = await sb.from("portfolio").delete().eq("id", p.id);
       if (error) throw error;
-      await sb.storage.from("portfolio").remove([p.storage_path, p.thumb_path].filter(Boolean));
+      await sb.storage.from("portfolio").remove([p.storage_path, p.thumb_path, p.mid_path].filter(Boolean));
       PORT = PORT.filter((x) => x.id !== p.id);
       SITE.stories.forEach((s) => { s.photos = s.photos.filter((r) => r !== p.storage_path); });
       Object.keys(SITE.slots).forEach((k) => { if (SITE.slots[k] === p.storage_path) delete SITE.slots[k]; });
@@ -1422,6 +1444,7 @@ $("a-main").addEventListener("click", async (e) => {
       await archiveGallery(gt); await loadStorage(); draw(); toast("Galerie allégée.");
     }
     else if (a === "pfthumbs") { b.disabled = true; await makePfThumbs(); }
+    else if (a === "pfmids") { b.disabled = true; await makePfMids(); }
     else if (a === "mkthumbs") { b.disabled = true; await makeThumbs(g); }
     else if (a === "savetpl") {
       const sj = $("m-subj").value.trim(), bd = $("m-body").value.trim();
@@ -1518,6 +1541,10 @@ $("a-main").addEventListener("input", (e) => {
 });
 $("a-main").addEventListener("change", async (e) => {
   const el = e.target;
+  if (el.id === "statsme") {
+    try { if (el.checked) { localStorage.setItem("umami.disabled", "1"); localStorage.removeItem("lr-stats-me"); } else { localStorage.removeItem("umami.disabled"); localStorage.setItem("lr-stats-me", "count"); } } catch { /* stockage bloqué */ }
+    toast(el.checked ? "Vos visites ne sont plus comptées sur cet appareil." : "Vos visites sont de nouveau comptées sur cet appareil."); return;
+  }
   if (el.type !== "file") markDirty(SAVE_OF(el.id));
   try {
     if (["g-remind", "g-rdays", "g-exp", "g-email"].includes(el.id)) {
@@ -1693,6 +1720,32 @@ async function makePfThumbs() {
   img = makeImg(libraryOf(PORT));
   draw();
   noteA("pf-count", !THUMB_COL ? "Exécutez d'abord le 7e fichier SQL dans Supabase." : failed ? (done - failed) + " vignettes créées, " + failed + " en échec : relancez." : done + " vignettes créées : le site est plus léger sur téléphone.");
+}
+// Taille intermédiaire des photos du site importées avant la 9e migration, créée à partir de l'originale
+const needMid = () => MID_COL ? PORT.filter((p) => !p.mid_path && (p.width || 0) > PF_MID) : [];
+async function makePfMids() {
+  const todo = needMid();
+  let done = 0, failed = 0, saved = 0;
+  for (const p of todo) {
+    noteA("pf-count", "Allègement : " + done + " / " + todo.length + "…");
+    try {
+      const res = await fetch(p.url);
+      if (!res.ok) throw new Error("photo introuvable");
+      const blob = await res.blob();
+      const [md] = await makeVariants(blob, [{ max: PF_MID, q: 0.8 }]);
+      const mpath = pfMidPath(p.storage_path, md.ext);
+      const up = await sb.storage.from("portfolio").upload(mpath, md.blob, { contentType: md.blob.type, upsert: true, cacheControl: CACHE });
+      if (up.error) throw up.error;
+      const { error } = await sb.from("portfolio").update({ mid_path: mpath, mid_width: md.width }).eq("id", p.id);
+      if (error) { if (noMidCol(error)) { MID_COL = false; await sb.storage.from("portfolio").remove([mpath]); break; } throw error; }
+      Object.assign(p, withPfUrls({ ...p, mid_path: mpath, mid_width: md.width }));
+      saved += Math.max(0, blob.size - md.blob.size);
+    } catch (e) { failed++; console.error(e); }
+    done++;
+  }
+  img = makeImg(libraryOf(PORT));
+  draw();
+  noteA("pf-count", !MID_COL ? "La base n'est pas encore prête pour cette taille (9e fichier SQL)." : failed ? (done - failed) + " photos allégées, " + failed + " en échec : relancez." : done + " photos allégées : le site charge environ " + Math.round(saved / 1048576 * 10) / 10 + " Mo de moins quand elles sont affichées.");
 }
 // Miniatures des photos importées avant la 7e migration, créées à partir des aperçus
 async function makeThumbs(g) {

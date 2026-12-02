@@ -85,7 +85,11 @@ let cyc = [], ci = 0, timer = null;
 function cycStep() {
   if (cyc.length < 2) return;
   const n = (ci + 1) % cyc.length, im = cyc[n];
-  (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { cyc[ci].classList.remove("on"); ci = n; im.classList.add("on"); });
+  loadLater(im);
+  (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => {
+    cyc[ci].classList.remove("on"); ci = n; im.classList.add("on");
+    loadLater(cyc[(n + 1) % cyc.length]); // la suivante a tout le temps de charger avant son tour
+  });
 }
 function play() { if (!reduce && !timer) timer = setInterval(cycStep, 5600); }
 function stop() { clearInterval(timer); timer = null; }
@@ -103,9 +107,18 @@ drawer.addEventListener("click", (e) => { if (e.target.closest("a")) menu(false)
 drawer.addEventListener("keydown", (e) => { if (e.key === "Escape") { menu(false); $("menu-open").focus(); } });
 
 // ------------------------------------------------------------------ photos de l'accueil
+// Photos 2 et 3 du grand tirage : téléchargées seulement juste avant leur apparition
+const later = new WeakMap();
+function loadLater(el) { const f = later.get(el); if (f) { later.delete(el); f(); } }
 function putImg(el, ref) {
   const d = img(ref);
   if (!d) return;
+  if (el.closest("#cycle") && !el.classList.contains("on") && !el.getAttribute("src")) {
+    later.set(el, () => setImg(el, d)); el.width = d.w; el.height = d.h; return;
+  }
+  later.delete(el); setImg(el, d);
+}
+function setImg(el, d) {
   // srcset avant src : le navigateur ne télécharge que la bonne taille
   if (d.ss) { el.sizes = el.dataset.sizes || "(max-width: 760px) 100vw, 50vw"; el.srcset = d.ss; } else el.removeAttribute("srcset");
   el.src = d.src; el.width = d.w; el.height = d.h;
@@ -119,7 +132,7 @@ function fillSlots() {
   if (who) who.hidden = !own;
   if (ab) ab.alt = own ? "Laurie, photographe" : "";
   $("hero-cap").hidden = true;
-  cyc = [...$("cycle").querySelectorAll("img")].filter((x) => x.getAttribute("src"));
+  cyc = [...$("cycle").querySelectorAll("img")].filter((x) => x.getAttribute("src") || later.has(x));
   $("demo-credit").hidden = !usesDemoPhotos(SITE);
 }
 
@@ -351,6 +364,20 @@ function seo() {
 }
 
 // ------------------------------------------------------------------ pages légales
+// « Ne plus compter mes visites sur cet appareil » : réglage lu par Umami (umami.disabled)
+const statsOff = () => { try { return !!localStorage.getItem("umami.disabled"); } catch { return false; } };
+function statsBtn() {
+  const b = document.querySelector("[data-stats-off]"); if (!b) return;
+  b.textContent = statsOff() ? "Compter de nouveau mes visites" : "Ne plus compter mes visites sur cet appareil";
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-stats-off]"); if (!b) return;
+  const off = !statsOff();
+  try { if (off) localStorage.setItem("umami.disabled", "1"); else localStorage.removeItem("umami.disabled"); } catch { /* stockage bloqué */ }
+  statsBtn();
+  const n = b.parentElement.querySelector(".stats-note");
+  if (n) n.textContent = statsOff() ? "C'est noté : vos visites ne sont plus comptées sur cet appareil." : off ? "Votre navigateur bloque ce réglage (navigation privée ?)." : "Vos visites sont de nouveau comptées.";
+});
 let lgObs = null;
 function showLegal(page) {
   const tmp = document.createElement("div");
@@ -361,6 +388,7 @@ function showLegal(page) {
   if (page === "confidentialite") { const intro = tmp.querySelector("p"); if (intro && /moins de données/.test(intro.textContent)) intro.remove(); }
   $("lg-lede").textContent = legal.LG_LEDE[page] || "";
   $("lg-body").innerHTML = legal.lgBrief(page) + tmp.innerHTML;
+  statsBtn();
   const hs = [...$("lg-body").querySelectorAll("h2")];
   hs.forEach((h, i) => { h.id = "lg-" + page + "-" + i; });
   $("lg-toc").innerHTML = hs.map((h) => '<li><a href="#' + h.id + '" data-toc="' + h.id + '">' + esc(h.textContent.replace(/^\d+\.\s*/, "")) + "</a></li>").join("");

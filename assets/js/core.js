@@ -70,12 +70,16 @@ export function demoImg(key) {
 // Une « référence » de photo est soit une clé d'exemple, soit un chemin du portfolio.
 // Attributs srcset/sizes d'une image (rien pour les photos d'exemple, en une seule taille)
 export const srcAttrs = (d, sizes) => (d && d.ss ? ' srcset="' + esc(d.ss) + '" sizes="' + esc(sizes) + '"' : "");
+export function srcsetOf(sizes, full, w) {
+  const c = sizes.filter(([u, sw]) => u && sw && sw < w).sort((a, b) => a[1] - b[1]);
+  return c.length ? c.map(([u, sw]) => u + " " + sw + "w").join(", ") + ", " + full + " " + w + "w" : "";
+}
 export function makeImg(lib) {
   return (ref, fallback) => {
     if (ref && lib && lib[ref]) {
       const p = lib[ref], w = p.width || 1200;
-      // Deux tailles : vignette (≈ 1 000 px) pour les petits emplacements et les téléphones, grande sinon
-      const ss = p.thumb && p.thumb_width && p.thumb_width < w ? p.thumb + " " + p.thumb_width + "w, " + p.url + " " + w + "w" : "";
+      // Jusqu'à trois tailles : vignette (≈ 1 000 px), intermédiaire (≈ 1 600 px), originale ; le navigateur prend la plus petite suffisante
+      const ss = srcsetOf([[p.thumb, p.thumb_width], [p.mid, p.mid_width]], p.url, w);
       return { src: p.url, ss, w, h: p.height || 800, alt: p.caption || "", pos: p.focus_x != null ? p.focus_x + "% " + p.focus_y + "%" : "" };
     }
     return demoImg(ref) || (fallback ? demoImg(fallback) : null);
@@ -318,7 +322,7 @@ export function saveBlob(blob, name) {
 // ---------------------------------------------------------------- pages légales
 // Remplies avec les informations saisies dans l'espace photographe (Réglages).
 export function makeLegal(SITE) {
-    var LG_UPDATED = "30 octobre 2026";
+    var LG_UPDATED = "2 décembre 2026";
     function L(k, label) { var v = (SITE.legal[k] || "").trim(); return v ? esc(v) : '<mark class="todo">à compléter : ' + esc(label) + "</mark>"; }
     function legalHtml(page) {
       var who = L("owner", "nom et prénom"), mail = '<a href="mailto:' + esc(SITE.mail) + '">' + esc(SITE.mail) + "</a>";
@@ -337,8 +341,9 @@ export function makeLegal(SITE) {
         "<h2>Quand vous écrivez</h2><p>Le formulaire de contact enregistre votre prénom, votre e-mail, le type de séance et votre message. Ils servent uniquement à vous répondre et à préparer un devis (mesures précontractuelles prises à votre demande). Ils sont conservés trois ans après notre dernier échange s\'il n\'y a pas de suite, puis supprimés.</p>" +
         "<h2>Votre galerie privée</h2><ul><li>Données : vos noms, votre e-mail, les photos de la séance, vos favorites et le code d\'accès.</li><li>Pourquoi : livrer vos photos, recevoir votre sélection et vous prévenir avant la fermeture de la galerie (exécution du contrat).</li><li>Combien de temps : pendant la durée de mise en ligne de la galerie (un an par défaut), puis suppression. Les factures sont gardées dix ans, comme la loi l\'impose.</li><li>Vos proches qui reçoivent le lien voient les photos ; leurs favorites restent dans leur propre navigateur.</li><li>Les cœurs (les vôtres et ceux de vos proches) sont aussi comptés de façon anonyme, pour indiquer à la photographe les photos les plus aimées : ils sont rattachés à un identifiant tiré au hasard par l\'appareil, jamais à un nom ou à un e-mail, et supprimés avec la galerie.</li></ul>" +
         "<h2>Sécurité</h2><p>Pour bloquer les tentatives de deviner un code et les envois automatiques de messages, l\'adresse IP est enregistrée lors de chaque essai de code et de chaque message, puis supprimée sous 24 heures (intérêt légitime : la sécurité du site).</p>" +
-        "<h2>Prestataires</h2><ul><li>Supabase : base de données et aperçus des galeries, hébergés dans l\'Union européenne.</li><li>SwissTransfer (Infomaniak, Suisse) : transfert des fichiers haute définition. La Suisse est reconnue par l\'Union européenne comme protégeant les données de façon équivalente.</li><li>Resend : envoi des e-mails automatiques (rappels, notifications), aux États-Unis, encadré par les clauses contractuelles types de la Commission européenne.</li><li>GitHub : hébergement des pages du site, aux États-Unis.</li></ul><p>Aucune donnée n\'est vendue ni utilisée pour de la publicité.</p>" +
-        "<h2>Cookies et stockage</h2><p>Aucun cookie publicitaire et aucune mesure d\'audience. Le site garde seulement dans votre navigateur vos favorites, vos notes pour la retouche, le code de votre galerie le temps de la visite, un identifiant tiré au hasard pour compter vos cœurs sans savoir qui vous êtes et, pour la photographe, sa session de connexion. Ces éléments sont indispensables au fonctionnement et ne demandent donc pas de consentement. Les polices de caractères sont hébergées sur le site lui-même.</p>" +
+        "<h2>Prestataires</h2><ul><li>Supabase : base de données et aperçus des galeries, hébergés dans l\'Union européenne.</li><li>SwissTransfer (Infomaniak, Suisse) : transfert des fichiers haute définition. La Suisse est reconnue par l\'Union européenne comme protégeant les données de façon équivalente.</li><li>Resend : envoi des e-mails automatiques (rappels, notifications), aux États-Unis, encadré par les clauses contractuelles types de la Commission européenne.</li><li>GitHub : hébergement des pages du site, aux États-Unis.</li><li>Umami (Umami Software, Inc., États-Unis) : mesure d\'audience anonyme des pages publiques, sans cookie.</li></ul><p>Aucune donnée n\'est vendue ni utilisée pour de la publicité.</p>" +
+        "<h2>Mesure d\'audience</h2><p>Pour savoir quelles pages sont lues, les visites des pages publiques (accueil, séances, mariage) sont comptées avec Umami, sans cookie et sans identifier les visiteurs : page vue, site d\'où vous venez, pays, type d\'appareil et de navigateur. Votre adresse IP n\'est pas conservée dans les statistiques. Les galeries privées et l\'espace photographe ne sont jamais mesurés. Si votre navigateur demande de ne pas être suivi, rien n\'est compté.</p><p><button type=\"button\" class=\"btn ghost sm\" data-stats-off>Ne plus compter mes visites sur cet appareil</button> <span class=\"stats-note\" role=\"status\"></span></p>" +
+        "<h2>Cookies et stockage</h2><p>Aucun cookie, ni publicitaire ni de mesure d\'audience. Le site garde seulement dans votre navigateur vos favorites, le code de votre galerie le temps de la visite, un identifiant tiré au hasard pour compter vos cœurs sans savoir qui vous êtes et, pour la photographe, sa session de connexion. Ces éléments sont indispensables au fonctionnement et ne demandent donc pas de consentement. Les polices de caractères sont hébergées sur le site lui-même.</p>" +
         "<h2>Vos droits</h2><p>Vous pouvez demander l\'accès à vos données, leur correction, leur suppression, leur portabilité, ou vous opposer à leur traitement, en écrivant à " + mail + ". Réponse sous un mois. Vous pouvez aussi saisir la CNIL (<a href=\"https://www.cnil.fr\" target=\"_blank\" rel=\"noopener\">cnil.fr</a>).</p>" +
         "<h2>Droit à l\'image</h2><p>Aucune photo de vous n\'est publiée dans le portfolio ou sur les réseaux sans votre accord écrit. Vous pouvez retirer cet accord à tout moment.</p>";
       var lst = SITE.prices.map(function (x) { return "<li>" + esc(x.name) + " : " + priceText(x) + "</li>"; }).join("");
@@ -360,7 +365,7 @@ export function makeLegal(SITE) {
       "conditions": "Les règles, écrites simplement, pour que tout soit clair avant votre séance."
     };
     function lgBrief(page) {
-      var items = page === "confidentialite" ? ["Aucun cookie publicitaire, aucune mesure d'audience.", "Vos photos restent privées, protégées par un code.", "Vos données ne sont ni vendues ni partagées.", "Tout peut être supprimé sur simple e-mail."]
+      var items = page === "confidentialite" ? ["Aucun cookie, une mesure d'audience anonyme des pages publiques.", "Vos photos restent privées, protégées par un code.", "Vos données ne sont ni vendues ni partagées.", "Tout peut être supprimé sur simple e-mail."]
         : page === "conditions" ? ["Un acompte de " + (SITE.legal.deposit || "30") + " % bloque la date.", "Quatorze jours pour vous rétracter si le contrat est signé à distance.", "Une galerie privée en ligne pendant un an.", "Un usage privé libre de toutes vos photos."] : null;
       return items ? '<div class="lg-brief"><p class="bt">En bref</p><ul>' + items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" : "";
     }

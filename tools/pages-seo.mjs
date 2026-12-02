@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundle } from "./bundle.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.resolve(ROOT, process.argv[2] || "_site");
@@ -84,7 +85,22 @@ function finish(S, pages, hero) {
   sitemap(["mariage.html", ...pages.map((p) => p.file)]);
   homepage(S, hero);
   llms(S, pages);
+  bundles();
   narrowCsp();
+}
+
+// Pages publiques : un seul fichier JavaScript au lieu de cinq ou six (accueil, séances, mariage)
+function bundles() {
+  const js = path.join(OUT, "assets/js"), swap = {};
+  for (const entry of ["site", "mariage"]) {
+    fs.writeFileSync(path.join(js, entry + ".b.js"), bundle(js, entry));
+    swap['src="assets/js/' + entry + '.js"'] = 'src="assets/js/' + entry + '.b.js"';
+  }
+  for (const f of fs.readdirSync(OUT).filter((x) => x.endsWith(".html"))) {
+    let h = fs.readFileSync(path.join(OUT, f), "utf8"), h2 = h;
+    for (const [a, b] of Object.entries(swap)) h2 = h2.split(a).join(b);
+    if (h2 !== h) fs.writeFileSync(path.join(OUT, f), h2);
+  }
 }
 
 // Politique de sécurité des pages : « tous les projets Supabase » (*.supabase.co) devient
@@ -139,7 +155,9 @@ const publicUrl = (p) => SB.url + "/storage/v1/object/public/portfolio/" + Strin
 const lib = {};
 portfolio.forEach((p) => { lib[p.storage_path] = p; });
 const DEMO = new Set(fs.readdirSync(path.join(ROOT, "assets/img/demo")).map((f) => f.replace(/\.webp$/, "")));
-const ssOf = (p) => (p.thumb_path && p.thumb_width && p.thumb_width < (p.width || 1200) ? publicUrl(p.thumb_path) + " " + p.thumb_width + "w, " + publicUrl(p.storage_path) + " " + (p.width || 1200) + "w" : "");
+// Mêmes tailles que core.js : vignette, intermédiaire, originale
+const ssOf = (p) => { const w = p.width || 1200, c = [[p.thumb_path, p.thumb_width], [p.mid_path, p.mid_width]].filter(([u, sw]) => u && sw && sw < w).sort((a, b) => a[1] - b[1]);
+  return c.length ? c.map(([u, sw]) => publicUrl(u) + " " + sw + "w").join(", ") + ", " + publicUrl(p.storage_path) + " " + w + "w" : ""; };
 const imgOf = (r) => lib[r] ? { src: publicUrl(r), ss: ssOf(lib[r]), w: lib[r].width || 1200, h: lib[r].height || 800, alt: lib[r].caption || "", pos: lib[r].focus_x != null ? lib[r].focus_x + "% " + lib[r].focus_y + "%" : "" }
   : DEMO.has(r) ? { src: "assets/img/demo/" + r + ".webp", w: 1200, h: 800 } : null;
 

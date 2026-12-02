@@ -50,7 +50,7 @@ export async function loadPublic() {
   ]);
   return {
     content: s[0]?.content ?? null,
-    portfolio: p.map((x) => ({ ...x, url: publicUrl("portfolio", x.storage_path), thumb: x.thumb_path ? publicUrl("portfolio", x.thumb_path) : null })),
+    portfolio: p.map((x) => ({ ...x, url: publicUrl("portfolio", x.storage_path), thumb: x.thumb_path ? publicUrl("portfolio", x.thumb_path) : null, mid: x.mid_path ? publicUrl("portfolio", x.mid_path) : null })),
     reviews: r,
   };
 }
