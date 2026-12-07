@@ -36,5 +36,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+      # GitHub met parfois quelques secondes à enregistrer le paquet envoyé : sans cette pause,
+      # la mise en ligne échoue de temps en temps (« No artifacts named github-pages were found »)
+      - name: Pause avant la mise en ligne
+        run: sleep 20
       - id: deploiement
         uses: actions/deploy-pages@v4
