@@ -59,7 +59,7 @@ export function businessLd(site, base) {
     url: root + "/",
     email: S.mail || undefined,
     telephone: L.phone || undefined,
-    image: root + "/partage.jpg",
+    image: (S.shareImg && /^https:\/\//.test(S.shareImg.url) && S.shareImg.url) || root + "/partage.jpg",
     logo: root + "/icon-512.png",
     address: { "@type": "PostalAddress", addressLocality: S.city || "Nantes", addressRegion: "Pays de la Loire", addressCountry: "FR" },
     areaServed: String(S.area || "").split(/\s*,\s*/).filter(Boolean).map((name) => ({ "@type": "Place", name })),

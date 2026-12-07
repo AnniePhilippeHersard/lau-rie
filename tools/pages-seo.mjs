@@ -85,8 +85,20 @@ function finish(S, pages, hero) {
   sitemap(["mariage.html", ...pages.map((p) => p.file)]);
   homepage(S, hero);
   llms(S, pages);
+  shareImage(S);
   bundles();
   narrowCsp();
+}
+
+// Photo d'aperçu choisie dans l'espace photographe (Textes et tarifs → Google) : accueil et page Mariage
+function shareImage(S) {
+  const u = S && S.shareImg && S.shareImg.url;
+  if (!u || !SB.url || !u.startsWith(SB.url + "/storage/v1/object/public/portfolio/")) return;
+  for (const f of ["index.html", "mariage.html"]) {
+    const file = path.join(OUT, f); if (!fs.existsSync(file)) continue;
+    const h = fs.readFileSync(file, "utf8"), h2 = h.split(BASE + "/partage.jpg").join(esc(u)).split("https://lau-rie.fr/partage.jpg").join(esc(u));
+    if (h2 !== h) fs.writeFileSync(file, h2);
+  }
 }
 
 // Pages publiques : un seul fichier JavaScript au lieu de cinq ou six (accueil, séances, mariage)

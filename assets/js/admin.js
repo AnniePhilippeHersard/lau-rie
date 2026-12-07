@@ -414,8 +414,9 @@ function viewGallery(g) {
     topLoved() +
     '<section class="a-set"><div class="a-lab"><h2>Photos</h2><p>Importez les JPEG exportés de Lightroom : le site en fait des aperçus légers (2 048 px). Les originaux restent sur votre ordinateur.</p></div><div class="a-panel">' +
       '<div class="ct-two"><div class="a-f"><label for="g-col">Collection (facultatif) ' + hlp("Pour ranger les photos par moment : Préparatifs, Cérémonie, Soirée… Écrivez le nom avant d'importer les photos de ce moment. Un dossier qui contient des sous-dossiers (un par moment) crée une collection par sous-dossier. Pour changer des photos de collection : « Ranger des photos », sous la liste des collections.") + '</label><input class="a-in" id="g-col" maxlength="60" list="g-cols" placeholder="Par exemple : Cérémonie" value="' + esc(gCol[g.id] || "") + '"></div>' +
-      '<label class="a-sw" style="align-self:end"><span>Ajouter « © lau.rie » sur les aperçus</span><input type="checkbox" id="g-wm"></label></div>' +
+      '<label class="a-sw" style="align-self:end"><span>Ajouter « © lau.rie » sur les aperçus<small>Appliqué au moment de l\'import.</small></span><input type="checkbox" id="g-wm"></label></div>' +
       '<label class="drop"><input type="file" multiple accept="image/jpeg,image/png,image/webp" data-a="files" aria-label="Ajouter des photos"><b>Ajouter des photos</b><span>Glissez ici les photos ou le dossier exporté de Lightroom, ou touchez pour choisir</span></label>' +
+      (gPhotos.length ? '<label class="a-sw"><span>Remplacer les photos déjà présentes<small>Pour ajouter ou retirer le « © lau.rie » : réglez la case ci-dessus, cochez celle-ci, puis importez de nouveau les mêmes fichiers. Chaque photo garde sa place, ses cœurs et la sélection des clients.</small></span><input type="checkbox" id="g-repl"></label>' : "") +
       '<p class="a-meta"><label class="linkbtn" style="cursor:pointer">Choisir un dossier entier<input type="file" webkitdirectory multiple data-a="files" hidden></label> · Si la connexion coupe, relancez le même import : les photos déjà envoyées sont ignorées.</p>' +
       (THUMB_COL && !g.archived_at && gPhotos.some((p) => !p.thumb_path) ? '<div class="a-light" id="g-thumbs-btn"><p class="a-meta">Cette galerie charge encore les grandes photos dans la grille. Créez des miniatures : elle s\'ouvrira plus vite chez vos clients et consommera environ 6 fois moins de données.</p><button class="btn sm" type="button" data-a="mkthumbs">Alléger la galerie</button></div>' : "") +
       '<p class="a-meta" id="g-thumbs" aria-live="polite"></p>' +
@@ -529,7 +530,10 @@ async function uploadGalleryFiles(g, files) {
   if (!ok.length) { importNote(files.length ? "Formats acceptés : JPEG, PNG, WebP. Exportez depuis Lightroom en JPEG." : "Aucune photo dans ce dossier."); return; }
   // Galerie archivée : une photo au même nom reprend sa place (sélection, notes et ordre gardés)
   const archived = !!g.archived_at, byName = new Map(gPhotos.map((p) => [String(p.filename).toLowerCase(), p]));
-  const have = archived ? new Set() : new Set(byName.keys());
+  // « Remplacer les photos déjà présentes » : même nom de fichier = nouvel aperçu (pour ajouter ou retirer le ©),
+  // la photo garde sa place, sa sélection, ses cœurs et ses notes
+  const repl = !archived && !!($("g-repl") && $("g-repl").checked);
+  const have = archived || repl ? new Set() : new Set(byName.keys());
   // Collection de chaque photo : le nom saisi, sinon le sous-dossier d'où elle vient
   const typed = $("g-col").value.trim().slice(0, 60) || null, sub = typed ? null : subfolderCols(ok);
   const colOf = new Map(ok.map((f, i) => [f, typed || (sub && sub[i]) || null]));
@@ -538,14 +542,15 @@ async function uploadGalleryFiles(g, files) {
   const skipped = ok.length - todo.length;
   // Photos déjà présentes : elles ne sont pas renvoyées, mais rangées dans la collection demandée
   const regroup = new Map();
-  if (!archived) ok.forEach((f) => { const c = colOf.get(f), p = byName.get(f.name.slice(0, 255).toLowerCase()); if (c && p && p.collection !== c) { if (!regroup.has(c)) regroup.set(c, []); regroup.get(c).push(p.id); } });
+  if (!archived && !repl) ok.forEach((f) => { const c = colOf.get(f), p = byName.get(f.name.slice(0, 255).toLowerCase()); if (c && p && p.collection !== c) { if (!regroup.has(c)) regroup.set(c, []); regroup.get(c).push(p.id); } });
   let moved = 0;
   for (const [c, ids] of regroup) { try { await setCollection(g, ids, c); moved += ids.length; } catch (e) { console.error(e); } }
   const movedTxt = moved ? moved + " photo" + (moved > 1 ? "s" : "") + " déjà présente" + (moved > 1 ? "s" : "") + " rangée" + (moved > 1 ? "s" : "") + " dans " + [...regroup.keys()].map((c) => "« " + esc(c) + " »").join(", ") : "";
   if (!todo.length) { if (moved) redrawPhotos(g); importNote(moved ? movedTxt + "." : "Ces " + ok.length + " photos sont déjà dans la galerie."); return; }
   const wm = $("g-wm").checked ? "© lau.rie" : null;
   let pos = gPhotos.reduce((m, p) => Math.max(m, (p.position ?? -1) + 1), 0);
-  const queue = todo.map((file) => ({ file, pos: pos++, old: archived ? byName.get(file.name.slice(0, 255).toLowerCase()) : null }));
+  const queue = todo.map((file) => { const old = archived || repl ? byName.get(file.name.slice(0, 255).toLowerCase()) || null : null; return { file, pos: old ? old.position : pos++, old }; });
+  let replaced = 0;
   const failed = [], t0 = Date.now();
   let done = 0;
   const show = () => {
@@ -556,7 +561,9 @@ async function uploadGalleryFiles(g, files) {
     const pid = old ? old.id : crypto.randomUUID();
     const [prev, th] = await makeVariants(file, [{ max: 2048, wm }, { max: THUMB, wm, q: 0.74 }]);
     const base = safeName(file.name).replace(/\.[^.]+$/, "") || "photo";
-    const path = `${g.id}/${pid}/${base}.${prev.ext}`, tpath = `${g.id}/${pid}/t_${base}.${th.ext}`;
+    // Remplacement : nouveau nom de fichier, pour que personne ne revoie l'ancien aperçu gardé en cache
+    const v = old && !archived ? "-" + Date.now().toString(36) : "";
+    const path = `${g.id}/${pid}/${base}${v}.${prev.ext}`, tpath = `${g.id}/${pid}/t_${base}${v}.${th.ext}`;
     const put = (p, blob) => withRetry(async () => {
       const up = await sb.storage.from("galleries").upload(p, blob, { contentType: blob.type, upsert: true, cacheControl: CACHE });
       if (up.error) throw up.error;
@@ -566,8 +573,15 @@ async function uploadGalleryFiles(g, files) {
     const row = { id: pid, gallery_id: g.id, preview_path: path, filename: file.name.slice(0, 255), width: prev.width, height: prev.height, position: pos, collection: colOf.get(file) || null };
     if (THUMB_COL) row.thumb_path = tpath;
     if (old) {
-      const upd = { preview_path: path, width: prev.width, height: prev.height, ...(row.thumb_path ? { thumb_path: tpath } : {}) };
+      const upd = { preview_path: path, width: prev.width, height: prev.height, ...(row.thumb_path ? { thumb_path: tpath } : {}), ...(!archived && colOf.get(file) ? { collection: colOf.get(file) } : {}) };
+      const prevFiles = photoFiles(old).filter((f) => f !== path && f !== tpath); // noté avant la mise à jour
       await withRetry(async () => { const { error } = await sb.from("photos").update(upd).eq("id", pid); if (error) throw error; });
+      if (!archived) {
+        if (prevFiles.length) await sb.storage.from("galleries").remove(prevFiles); // l'ancien aperçu (avec ou sans ©) n'est plus utilisé
+        gUrls[gKey({ ...old, ...upd })] = URL.createObjectURL((upd.thumb_path ? th : prev).blob);
+        if (g.cover_photo_id === pid) { g.cover = { preview_path: path, thumb_path: upd.thumb_path }; COVERS[gKey(g.cover)] = gUrls[gKey({ ...old, ...upd })]; }
+        replaced++;
+      }
       Object.assign(old, upd);
       return;
     }
@@ -601,9 +615,10 @@ async function uploadGalleryFiles(g, files) {
   }
   gPhotos.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   redrawPhotos(g);
-  const n = todo.length - failed.length;
+  if (repl) { const bx = $("g-repl"); if (bx) bx.checked = false; }
+  const n = todo.length - failed.length - replaced;
   const made = [...new Set(todo.map((f) => colOf.get(f)).filter(Boolean))];
-  importNote(gPhotos.length + " photos. " + n + " importée" + (n > 1 ? "s" : "") + (made.length ? " dans " + made.map((c) => "« " + esc(c) + " »").join(", ") : "") + (moved ? ", " + movedTxt : "") +
+  importNote(gPhotos.length + " photos. " + (replaced ? replaced + " remplacée" + (replaced > 1 ? "s" : "") + (wm ? " (avec le ©)" : " (sans ©)") + ", " : "") + n + " importée" + (n > 1 ? "s" : "") + (made.length ? " dans " + made.map((c) => "« " + esc(c) + " »").join(", ") : "") + (moved ? ", " + movedTxt : "") +
     (skipped ? ", " + skipped + " déjà présente" + (skipped > 1 ? "s" : "") + " ignorée" + (skipped > 1 ? "s" : "") : "") +
     (refused ? ", " + refused + " fichier" + (refused > 1 ? "s" : "") + " non photo ignoré" + (refused > 1 ? "s" : "") : "") +
     (failed.length ? '. <b class="a-warn">' + failed.length + " en échec</b> (" + esc(failed.slice(0, 3).join(", ")) + (failed.length > 3 ? "…" : "") + ") : relancez le même import, seules les photos manquantes seront envoyées." : "."));
@@ -1015,9 +1030,27 @@ function viewSite() {
       '<div class="a-f"><div style="display:flex;justify-content:space-between;gap:8px"><label for="s-seod">Description</label>' + counter("c-seod", SITE.seoDesc.length, 160) + '</div><textarea class="a-in" id="s-seod" rows="3" aria-describedby="c-seod">' + esc(SITE.seoDesc) + "</textarea></div>" +
       '<div class="ct-two"><div class="a-f"><label for="s-city">Ville</label><input class="a-in" id="s-city" value="' + esc(SITE.city) + '"></div><div class="a-f"><label for="s-area">Zone couverte ' + hlp("Vos villes et départements, séparés par des virgules. Google s'en sert pour vous montrer aux personnes qui cherchent près de chez elles.") + '</label><input class="a-in" id="s-area" value="' + esc(SITE.area) + '"></div></div>' +
       '<div class="a-f"><span class="l">Aperçu dans les résultats de recherche</span>' + serp() + "</div>" +
-      '<div class="a-f"><span class="l">Aperçu quand le site est partagé</span><div class="share-card big" id="site-card"><img alt="" src="partage.jpg"><div><b>' + esc(SITE.seoTitle) + "</b><span>" + esc(SITE.seoDesc) + "</span><small>lau-rie.fr</small></div></div></div>" +
+      '<div class="a-f"><span class="l">Aperçu quand le site est partagé ' + hlp("La photo affichée quand le lien du site est envoyé par message (WhatsApp, SMS, Messenger) ou publié sur les réseaux. Google, lui, choisit lui-même les images de ses résultats.") + '</span><div class="share-card big" id="site-card"><img alt="" src="' + esc((SITE.shareImg && SITE.shareImg.url) || "partage.jpg") + '"><div><b>' + esc(SITE.seoTitle) + "</b><span>" + esc(SITE.seoDesc) + "</span><small>lau-rie.fr</small></div></div>" +
+        '<div class="a-acts"><button class="btn ghost sm" type="button" data-a="sharepick">Changer la photo d\'aperçu</button>' + (SITE.shareImg ? '<button class="btn ghost sm" type="button" data-a="sharereset">Revenir à l\'image d\'origine</button>' : "") + "</div>" +
+        '<span class="a-meta" id="share-note" aria-live="polite">Recadrée au format des réseaux (1 200 × 630) autour du point important de la photo. Prise en compte à la publication suivante du site (chaque nuit).</span></div>' +
     "</div></section>" +
     '<div class="a-save"><button class="btn" type="button" data-a="savesite">Enregistrer</button><span class="a-note" id="a-saved" aria-live="polite"></span></div>';
+}
+// Photo d'aperçu du site (réseaux, messageries) : recadrée en 1 200 × 630 autour du point important
+async function makeShareImage(p) {
+  const res = await fetch(p.mid || p.url);
+  if (!res.ok) throw new Error("photo introuvable");
+  const bmp = await createImageBitmap(await res.blob(), { imageOrientation: "from-image" });
+  const W = 1200, H = 630, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const k = Math.max(W / bmp.width, H / bmp.height), sw = W / k, sh = H / k;
+  const fx = (p.focus_x ?? 50) / 100, fy = (p.focus_y ?? 50) / 100;
+  const sx = Math.min(Math.max(bmp.width * fx - sw / 2, 0), bmp.width - sw), sy = Math.min(Math.max(bmp.height * fy - sh / 2, 0), bmp.height - sh);
+  const ctx = c.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, W, H); bmp.close?.();
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.86));
+  const path = "partage-" + crypto.randomUUID() + ".jpg";
+  const { error } = await sb.storage.from("portfolio").upload(path, blob, { contentType: "image/jpeg", cacheControl: CACHE });
+  if (error) throw error;
+  return { path, url: publicUrl("portfolio", path), from: p.storage_path, w: W, h: H };
 }
 const PDETAIL_MAX = 400;
 // Une formule : nom, prix, ce qui est compris (le champ s'agrandit pour montrer tout le texte)
@@ -1155,7 +1188,7 @@ function draw() {
 }
 // Modifications non enregistrées : bandeau « Enregistrer » et alerte avant de quitter
 const DIRTY = new Set();
-const SAVE_OF = (id) => !id ? null : /^g-(?!link$|col$)/.test(id) ? "save" : /^(s-|p-)/.test(id) ? "savesite" : /^l-/.test(id) ? "savelegal" : /^m-/.test(id) ? "savetpl" : /^rp-/.test(id) ? "savereplies" : /^st-/.test(id) ? "savestore" : /^q-(?!pick$)/.test(id) ? "qsave" : null;
+const SAVE_OF = (id) => !id ? null : /^g-(?!link$|col$|wm$|repl$)/.test(id) ? "save" : /^(s-|p-)/.test(id) ? "savesite" : /^l-/.test(id) ? "savelegal" : /^m-/.test(id) ? "savetpl" : /^rp-/.test(id) ? "savereplies" : /^st-/.test(id) ? "savestore" : /^q-(?!pick$)/.test(id) ? "qsave" : null;
 function dirtySync() {
   const bar = $("a-dirty"); if (!bar) return;
   bar.hidden = !DIRTY.size;
@@ -1444,6 +1477,16 @@ $("a-main").addEventListener("click", async (e) => {
       await archiveGallery(gt); await loadStorage(); draw(); toast("Galerie allégée.");
     }
     else if (a === "pfthumbs") { b.disabled = true; await makePfThumbs(); }
+    else if (a === "sharepick") {
+      readSiteForm();
+      openPick("Photo d'aperçu du site", "Choisissez la photo affichée quand le lien du site est partagé. Elle sera recadrée autour de son point important.", SITE.shareImg ? [SITE.shareImg.from] : [], false, async (v) => {
+        const p = PORT.find((x) => x.storage_path === v[0]); if (!p) return;
+        noteA("share-note", "Préparation de l'image…");
+        try { SITE.shareImg = await makeShareImage(p); if (await saveSite("Photo d'aperçu changée. Elle apparaîtra dans les partages après la publication de cette nuit.")) draw(); }
+        catch (err) { noteA("share-note", errMsg(err)); }
+      });
+    }
+    else if (a === "sharereset") { readSiteForm(); delete SITE.shareImg; if (await saveSite("Image d'aperçu d'origine rétablie.")) draw(); }
     else if (a === "pfmids") { b.disabled = true; await makePfMids(); }
     else if (a === "mkthumbs") { b.disabled = true; await makeThumbs(g); }
     else if (a === "savetpl") {
