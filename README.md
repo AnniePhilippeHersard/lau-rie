@@ -72,7 +72,7 @@ Sans configuration Supabase, le site tourne en **mode démonstration** : contenu
 
 ```sh
 supabase link --project-ref <ref>
-supabase db push                                   # les neuf migrations
+supabase db push                                   # les dix migrations
 supabase functions deploy gallery --no-verify-jwt
 supabase functions deploy admin-users --no-verify-jwt
 supabase functions deploy mot-de-passe --no-verify-jwt

@@ -13,7 +13,7 @@ import { bundle } from "./bundle.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.resolve(ROOT, process.argv[2] || "_site");
-const SKIP = new Set([".git", ".github", "tools", "supabase", "skills-zip", "node_modules", path.basename(OUT)]);
+const SKIP = new Set([".git", ".github", "tools", "supabase", "tests", "skills-zip", "node_modules", path.basename(OUT)]);
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
