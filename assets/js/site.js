@@ -288,6 +288,10 @@ $("av-next").onclick = () => stepReview(1);
 })();
 
 // ------------------------------------------------------------------ contact
+// Anti-spam : temps entre le premier geste dans le formulaire et l'envoi. Moins de 3 s = robot,
+// le serveur range alors le message en « Sans suite », sans e-mail (rien n'est perdu).
+let ctStart = 0;
+for (const ev of ["focusin", "pointerdown", "input"]) $("ct-form").addEventListener(ev, () => { ctStart = ctStart || performance.now(); });
 $("ct-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.currentTarget, note = $("ct-note"), btn = f.querySelector("button[type=submit]");
@@ -295,7 +299,7 @@ $("ct-form").addEventListener("submit", async (e) => {
   // Mariage : lieu, invités et formule arrivent en tête du message, prêts à lire pour Laurie
   const details = wed ? [["Lieu", f.place.value.trim()], ["Invités", f.guests.value], ["Formule", f.formula.value]].filter((x) => x[1]).map((x) => x[0] + " : " + x[1]) : [];
   const typed = f.msg.value.trim();
-  const data = { kind: f.kind.value, name: f.name.value.trim(), email: f.email.value.trim(), when: f.when.value.trim(), message: (details.length ? details.join("\n") + (typed ? "\n\n" : "") : "") + typed, website: f.website.value };
+  const data = { kind: f.kind.value, name: f.name.value.trim(), email: f.email.value.trim(), when: f.when.value.trim(), message: (details.length ? details.join("\n") + (typed ? "\n\n" : "") : "") + typed, website: f.website.value, elapsed: ctStart ? Math.round(performance.now() - ctStart) : 0 };
   const bad = (el, msg) => { el.setAttribute("aria-invalid", "true"); el.setAttribute("aria-describedby", "ct-note"); note.textContent = msg; el.focus(); };
   if (!data.name) return bad(f.name, "Indiquez votre prénom.");
   if (!EMAIL.test(data.email)) return bad(f.email, "Votre e-mail semble incomplet.");

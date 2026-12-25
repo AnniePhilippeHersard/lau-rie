@@ -5,7 +5,7 @@
 //  POST { action: "hide",    code, photo_id, hidden }                 -> masquer une photo aux invités (mariés)
 //  POST { action: "review",  code, who, text, private }               -> avis des clients, relu avant publication
 //  POST { action: "fav",     code, visitor, photo_ids[] }             -> cœurs d'un visiteur, comptés anonymement
-//  POST { action: "contact", name, email, kind?, when?, message, website? } -> formulaire de contact du site
+//  POST { action: "contact", name, email, kind?, when?, message, website?, elapsed? } -> formulaire de contact du site
 //
 // Deux codes par galerie : celui des clients (« owner ») et celui de leurs invités (« guest »).
 // Les invités ne voient pas les photos masquées, ne peuvent ni envoyer de sélection ni écrire d'avis.
@@ -29,6 +29,7 @@ const CONTACT_WINDOW_S = 60 * 60;
 const MAX_CONTACTS = 5;              // par heure et par visiteur
 const CONTACTS_MAIL = 40;            // au-delà, en tout : message enregistré, mais sans e-mail
 const MAX_CONTACTS_ALL = 400;        // au-delà, en tout : refus
+const MIN_FILL_MS = 3000;            // formulaire rempli plus vite : robot
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -79,7 +80,7 @@ Deno.serve(async (req) => {
   try {
     // Vérification de l'espace photographe (écran « Santé du site ») : aucune donnée renvoyée
     if (body.action === "health") {
-      return json({ ok: true, version: "2026-12-24", mails: Boolean(Deno.env.get("RESEND_API_KEY") && Deno.env.get("NOTIFY_EMAIL")) }, 200, headers);
+      return json({ ok: true, version: "2026-12-25", mails: Boolean(Deno.env.get("RESEND_API_KEY") && Deno.env.get("NOTIFY_EMAIL")) }, 200, headers);
     }
     if (body.action === "contact") {
       const r = await contact(body, ip);
@@ -361,11 +362,17 @@ async function contact(body: Record<string, unknown>, ip: string) {
     return { status: 429, body: { error: "Plusieurs messages viennent d'être envoyés. Réessayez dans une heure ou écrivez directement par e-mail." } };
   }
 
+  // Rempli en moins de 3 secondes : gardé dans « Demandes » en « Sans suite », sans e-mail.
+  // Durée absente (page ouverte avant cette version) : message traité normalement.
+  const tooFast = typeof body.elapsed === "number" && body.elapsed < MIN_FILL_MS;
+
   const { error } = await supabase.from("booking_requests").insert({
+    ...(tooFast ? { status: "declined" } : {}),
     name, email, kind: kind || null, service: kind || null, message: when ? `Date envisagée : ${when}\n\n${message}` : message,
   });
   if (error) throw error;
 
+  if (tooFast) return { status: 200, body: { ok: true } };
   // Afflux anormal : le message est gardé dans « Demandes », sans noyer la boîte mail
   if (slot.by_slug >= CONTACTS_MAIL) return { status: 200, body: { ok: true } };
   await notify(`Nouveau message : ${name}${kind ? " (" + kind.toLowerCase() + ")" : ""}`,

@@ -382,10 +382,11 @@ function todos() {
   if (!REVS.some(shown)) out.push({ ico: "bubble", t: "Aucun avis affiché sur l'accueil", s: "Vos clients peuvent en laisser un depuis leur galerie, ou ajoutez-en un vous-même.", act: '<button class="btn ghost sm" type="button" data-a="go" data-to="avis">Ajouter</button>' });
   return out;
 }
+const STATS_URL = "https://cloud.umami.is/"; // connexion demandée : les chiffres restent privés
 function viewAccueil() {
   const L = todos(), live = GAL.filter(isOnline).length;
   const favT = GAL.reduce((s, g) => s + favN(g), 0), vis = GAL.reduce((s, g) => s + (g.visits || 0), 0);
-  return '<div class="a-top"><div><h1>À faire</h1><p class="a-sub">' + (L.length ? plur(L.length, "point vous attend.", "points vous attendent.") : "Tout est à jour.") + '</p></div><div class="a-acts"><button class="btn ghost sm" type="button" data-a="go" data-to="sante">Santé du site</button></div></div>' +
+  return '<div class="a-top"><div><h1>À faire</h1><p class="a-sub">' + (L.length ? plur(L.length, "point vous attend.", "points vous attendent.") : "Tout est à jour.") + '</p></div><div class="a-acts"><a class="btn ghost sm" href="' + STATS_URL + '" target="_blank" rel="noopener">Statistiques</a><button class="btn ghost sm" type="button" data-a="go" data-to="sante">Santé du site</button></div></div>' +
     (L.length ? '<div class="a-tbl">' + L.map((x) =>
       '<div class="a-srow">' + (x.url ? thumbUrl(x.url) : icoTile(x.ico)) + '<div class="a-nm"><b>' + esc(x.t) + "</b><span>" + esc(x.s) + '</span></div><div class="a-acts">' + x.act + "</div></div>").join("") + "</div>"
       : '<div class="a-empty"><b>Rien à traiter</b><span class="a-meta">Les sélections reçues, les demandes, les avis et les galeries qui ferment apparaîtront ici.</span></div>') +
@@ -1355,7 +1356,7 @@ function viewCompte() {
     '<section class="a-set"><div class="a-lab"><h2>Espace de stockage</h2><p>Vos aperçus de galeries et les photos du site. Les originaux restent sur votre ordinateur : supprimer un aperçu ne fait rien perdre.</p></div><div class="a-panel">' + storageHtml() + "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Historique du site</h2><p>Chaque enregistrement des textes, tarifs ou réglages du site garde la version précédente (les 30 dernières). Vous pouvez la regarder ou y revenir.</p></div><div class="a-panel">' + historyHtml() + "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Statistiques du site</h2><p>Les visites des pages publiques sont comptées par Umami, sans cookie. Les galeries et cet espace ne sont pas mesurés.</p></div><div class="a-panel">' +
-      '<div><a class="btn sm" href="https://cloud.umami.is/" target="_blank" rel="noopener">Ouvrir les statistiques</a></div>' +
+      '<div><a class="btn sm" href="' + STATS_URL + '" target="_blank" rel="noopener">Ouvrir les statistiques</a></div>' +
       '<label class="a-sw"><span>Ne pas compter mes visites sur cet appareil<small>Vos propres passages sur le site ne faussent pas les chiffres.</small></span><input type="checkbox" id="statsme"' + (statsMeOff() ? " checked" : "") + "></label>" +
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Session</h2><p>Sur un appareil partagé, pensez à vous déconnecter.</p></div><div class="a-panel"><div><button class="btn ghost sm" type="button" data-a="logout">Se déconnecter</button></div></div></section>';
