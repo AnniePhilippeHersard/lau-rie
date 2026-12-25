@@ -54,7 +54,7 @@ function localGallery(role) {
   const refs = [...new Set(SITE.stories.filter((s) => s.show !== false).flatMap((s) => s.photos))];
   const photos = refs.map((r, i) => {
     const d = img(r);
-    return d ? { id: "ex-" + i, filename: "photo-" + String(i + 1).padStart(3, "0") + ".jpg", width: d.w, height: d.h, collection: null, hidden: false, preview: d.src, download: d.src } : null;
+    return d ? { id: "ex-" + i, filename: "photo-" + String(i + 1).padStart(3, "0") + ".jpg", width: d.w, height: d.h, collection: null, hidden: false, preview: d.src, thumb: d.thumb || null, download: d.src } : null;
   }).filter(Boolean);
   return {
     role,
@@ -102,8 +102,10 @@ async function openWith(code, quiet) {
     session.set("lr-gcode", c);
     load(data);
   } catch (e) {
-    session.del("lr-gcode");
-    if (quiet) showAccess(); else showAccess(e.message);
+    // Code refusé : oublié. Panne ou coupure de réseau : gardé, il suffira de réessayer
+    const refused = e.status >= 400 && e.status < 500 && e.status !== 429;
+    if (refused) session.del("lr-gcode");
+    if (refused && quiet) showAccess(); else { $("code").value = c; showAccess(e.message); }
   } finally {
     $("code-go").disabled = false;
   }
@@ -119,6 +121,7 @@ $("access-form").addEventListener("submit", (e) => { e.preventDefault(); openWit
 // Liens des photos : ceux d'une visite précédente encore valables au moins 1 h sont réutilisés.
 // Même adresse = image déjà dans le cache du navigateur, donc rien à retélécharger.
 const LINKS = "lr-links", MARGIN = 3600e3;
+const sameFile = (a, b) => String(a).split("?")[0] === String(b).split("?")[0];
 function reuseLinks(data) {
   if (!data.links_until || LOCAL) return;
   const now = Date.now(), all = store.get(LINKS, {}) || {}, until = data.links_until;
@@ -132,7 +135,7 @@ function reuseLinks(data) {
     const e = all[p.id] || (all[p.id] = {});
     [["p", "preview"], ["t", "thumb"], ["d", "download"]].forEach(([f, key]) => {
       if (!p[key]) return; // lien retiré (téléchargement désactivé…) : on n'en ressort pas un ancien
-      if (e[f]) p[key] = e[f][0]; else e[f] = [p[key], until];
+      if (e[f] && sameFile(e[f][0], p[key])) p[key] = e[f][0]; else e[f] = [p[key], until]; // photo remplacée : nouveau lien
     });
   });
   if (coverAt >= 0) data.gallery.cover = data.photos[coverAt].preview;
@@ -259,12 +262,13 @@ function render() {
 function sync() {
   const n = favCount(), lim = limitOf();
   $("fav-n").textContent = n;
+  $("b-favs").setAttribute("aria-label", "Favorites " + n + ", n'afficher que celles-ci");
   $("b-favs").setAttribute("aria-pressed", String(onlyFav));
   $("favbar").classList.toggle("show", n > 0 && !$("v-gallery").hidden);
   $("favbar-t").textContent = lim ? n + " / " + lim + " favorites" : n + " favorite" + (n > 1 ? "s" : "");
   $("send").textContent = isOwner() && G.allow_selection ? "Envoyer ma sélection" : "Télécharger";
   const seen = P.filter((x, i) => canSee(i)).length;
-  $("g-count").innerHTML = seen + ' photos<span class="g-role">' + (LOCAL && CODE === "EXEMPLE" ? "Galerie d'exemple" : isOwner() ? "Votre accès" : "Accès invité") + "</span>";
+  $("g-count").innerHTML = seen + (seen > 1 ? " photos" : " photo") + '<span class="g-role">' + (LOCAL && CODE === "EXEMPLE" ? "Galerie d'exemple" : isOwner() ? "Votre accès" : "Accès invité") + "</span>";
 }
 grid.addEventListener("click", (e) => {
   const t = e.target.closest(".tile");
@@ -278,14 +282,16 @@ grid.addEventListener("click", (e) => {
     if (onlyFav && !f) render(); else sync();
   } else downloadOne(i);
 });
+// Filtre choisi plus bas dans la galerie : retour au début des photos
+function toPhotos() { const d = document.querySelector(".g-cover").getBoundingClientRect().bottom; if (d < 0) window.scrollBy({ top: d, behavior: "instant" }); }
 $("cols").addEventListener("click", (e) => {
   const b = e.target.closest("[data-col]");
   if (!b) return;
   col = b.dataset.col; onlyFav = false;
   [...$("cols").children].forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-  render();
+  render(); toPhotos();
 });
-$("b-favs").onclick = () => { onlyFav = !onlyFav; render(); };
+$("b-favs").onclick = () => { onlyFav = !onlyFav; render(); toPhotos(); };
 $("empty-back").onclick = () => { onlyFav = false; render(); };
 
 // ------------------------------------------------------------------ téléchargements
@@ -305,7 +311,7 @@ function prepDl() {
   web.disabled = !G.allow_download; web.closest(".opt").style.opacity = G.allow_download ? "" : "0.55";
   (ok ? hd : web).checked = true;
   syncDl();
-  $("dl-all-n").textContent = P.filter((x, i) => canSee(i)).length + " photos";
+  $("dl-all-n").textContent = ((k) => k + (k > 1 ? " photos" : " photo"))(P.filter((x, i) => canSee(i)).length);
   const n = favCount();
   $("dl-fav-n").textContent = n ? n + " photo" + (n > 1 ? "s" : "") : "Aucune pour l'instant";
   $("dl-note").textContent = "";
@@ -315,6 +321,20 @@ function syncDl() {
   const isHd = $("dl-form").q.value === "hd";
   $("dl-form").querySelector("fieldset").hidden = isHd;
   $("dl-form").querySelector("button[type=submit]").textContent = isHd ? "Ouvrir le lien HD" : "Télécharger";
+}
+// Liens expirés (page restée ouverte) : on en demande de nouveaux, sans toucher aux favorites
+async function freshLinks() {
+  if (LOCAL) return;
+  const data = await callGallery({ action: "open", code: CODE }), by = new Map(data.photos.map((p) => [p.id, p]));
+  store.del(LINKS); reuseLinks(data);
+  P.forEach((p) => { const q = by.get(p.id); if (q) ["preview", "thumb", "download"].forEach((k) => { p[k] = q[k]; }); });
+}
+async function getPhoto(i, retry) {
+  const res = await fetch(P[i].download || P[i].preview).catch((e) => { if (!retry) throw e; });
+  if (res && res.ok) return res.blob();
+  if (!retry) throw new Error("photo indisponible"); // jamais une page d'erreur rangée comme une photo
+  await freshLinks();
+  return getPhoto(i, false);
 }
 $("dl-form").addEventListener("change", syncDl);
 $("b-dl").onclick = () => { prepDl(); openSheet("s-dl"); };
@@ -337,8 +357,8 @@ $("dl-form").addEventListener("submit", async (e) => {
     const used = {};
     for (let k = 0; k < idx.length; k++) {
       const p = P[idx[k]];
-      note.textContent = "Préparation : " + (k + 1) + " / " + idx.length + " photos…";
-      const blob = await (await fetch(p.download || p.preview)).blob();
+      note.textContent = "Préparation : " + (k + 1) + " / " + idx.length + (idx.length > 1 ? " photos…" : " photo…");
+      const blob = await getPhoto(idx[k], true);
       let name = (p.filename || "photo-" + (k + 1) + ".jpg").replace(/\.[^.]+$/, "") + "." + (blob.type.includes("webp") ? "webp" : "jpg");
       if (used[name]) name = name.replace(/(\.[^.]+)$/, "-" + k + "$1");
       used[name] = 1;
@@ -347,7 +367,7 @@ $("dl-form").addEventListener("submit", async (e) => {
     note.textContent = "Création de l'archive…";
     const out = await zip.generateAsync({ type: "blob" });
     saveBlob(out, (G.title || "galerie").replace(/[^\wÀ-ÿ-]+/g, "-") + (what === "fav" ? "-favorites" : "") + ".zip");
-    note.textContent = "Archive téléchargée : " + idx.length + " photos en qualité web.";
+    note.textContent = "Archive téléchargée : " + idx.length + (idx.length > 1 ? " photos" : " photo") + " en qualité web.";
   } catch (err) {
     note.textContent = "Le téléchargement a échoué. Réessayez, ou téléchargez les photos une par une.";
   } finally {
@@ -444,9 +464,8 @@ function drawLb() {
   $("lb-hide").setAttribute("aria-pressed", String(!!p.hidden));
   $("lb-hide").querySelector(".lbl").textContent = p.hidden ? "Masquée" : "Masquer";
 }
-let lbFocus = null;
-function openLb(i) { LL = list(); li = Math.max(0, LL.indexOf(i)); lbFocus = document.activeElement; lb.hidden = false; document.documentElement.style.overflow = "hidden"; drawLb(); $("lb-x").focus(); }
-function closeLb() { lb.hidden = true; document.documentElement.style.overflow = ""; const y = window.scrollY; render(); window.scrollTo(0, y); if (lbFocus && document.body.contains(lbFocus)) lbFocus.focus(); }
+function openLb(i) { LL = list(); li = Math.max(0, LL.indexOf(i)); lb.hidden = false; document.documentElement.style.overflow = "hidden"; drawLb(); $("lb-x").focus(); }
+function closeLb() { lb.hidden = true; document.documentElement.style.overflow = ""; const y = window.scrollY; render(); window.scrollTo(0, y); const t = grid.querySelector('.tile[data-i="' + LL[li] + '"] .open'); if (t) t.focus({ preventScroll: true }); }
 $("lb-x").onclick = closeLb;
 $("lb-prev").onclick = () => { li = (li + LL.length - 1) % LL.length; drawLb(); };
 $("lb-next").onclick = () => { li = (li + 1) % LL.length; drawLb(); };
@@ -461,7 +480,9 @@ $("lb-hide").onclick = async () => {
   } catch (e) { toast(e.message, 5000); }
 };
 $("lb-dl").onclick = () => downloadOne(LL[li]);
-lb.addEventListener("keydown", (e) => {
+// Écoute sur toute la page : après un clic sur la photo, le focus n'est plus dans la visionneuse
+document.addEventListener("keydown", (e) => {
+  if (lb.hidden) return;
   if (e.key === "Escape") closeLb();
   if (e.key === "ArrowLeft") $("lb-prev").click();
   if (e.key === "ArrowRight") $("lb-next").click();

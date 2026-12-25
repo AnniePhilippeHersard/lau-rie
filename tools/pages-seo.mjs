@@ -1,7 +1,9 @@
 // Prépare le dossier publié par GitHub Pages :
 //   - une copie du site (sans les fichiers de travail) ;
 //   - une vraie page par séance (seance-….html), lisible par Google sans JavaScript ;
-//   - un sitemap.xml qui les liste.
+//   - un sitemap.xml qui les liste ;
+//   - une copie des photos du site (photos/…), que Google Images peut indexer
+//     (Supabase interdit l'indexation des siennes : en-tête « X-Robots-Tag: none »).
 // Lancé par .github/workflows/site.yml (chaque nuit et à chaque modification du dépôt).
 // Usage : node tools/pages-seo.mjs [dossier de sortie, « _site » par défaut]
 // Aucune dépendance : Node 18 ou plus.
@@ -45,10 +47,22 @@ const LEGAL_DEF = {};
 const merge = (c) => ({ ...DEF, ...Object.fromEntries(Object.entries(c || {}).filter(([, v]) => v != null && v !== "")), legal: { ...LEGAL_DEF, ...((c && c.legal) || {}) } });
 
 // Accueil : titre, description et fiche entreprise remplis avec le contenu enregistré (lisibles sans JavaScript)
+// Délais de livraison des Réglages, à la place du texte d'exemple
+const low = (s) => s.charAt(0).toLowerCase() + s.slice(1), cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function delays(h, d, all) {
+  if (!d) return h;
+  return h.replace(/(data-delay>)[^<]*/g, (m, a) => a + esc(low(d))).replace(/(data-delay-cap>)[^<]*/g, (m, a) => a + esc(cap(d))).replace(/(data-delay-all>)[^<]*/g, (m, a) => a + esc(cap(all || d)));
+}
+function wedding(S) {
+  const f = path.join(OUT, "mariage.html"), L = S.legal || {};
+  const h = delays(fs.readFileSync(f, "utf8"), L.delayWed || L.delay || "");
+  fs.writeFileSync(f, h.replace(/(<script type="application\/ld\+json" id="ld">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(story.weddingLd(S, BASE)).replace(/</g, "\\u003c") + b));
+}
 function homepage(S, hero) {
-  let h = INDEX;
-  const setMeta = (attr, key, val) => { if (val) h = h.replace(new RegExp('<meta ' + attr + '="' + key + '" content="[^"]*">'), '<meta ' + attr + '="' + key + '" content="' + esc(val) + '">'); };
-  if (S.seoTitle) h = h.replace(/<title>[^<]*<\/title>/, "<title>" + esc(S.seoTitle) + "</title>");
+  const L = S.legal || {}, D = L.delay || L.delayWed || "", W = L.delayWed || "";
+  let h = delays(INDEX, D, W && low(W) !== low(D) ? D + ", " + low(W) + " pour un mariage" : D);
+  const setMeta = (attr, key, val) => { if (val) h = h.replace(new RegExp('<meta ' + attr + '="' + key + '" content="[^"]*">'), () => '<meta ' + attr + '="' + key + '" content="' + esc(val) + '">'); };
+  if (S.seoTitle) h = h.replace(/<title>[^<]*<\/title>/, () => "<title>" + esc(S.seoTitle) + "</title>");
   setMeta("name", "description", S.seoDesc);
   setMeta("property", "og:title", S.seoTitle);
   setMeta("property", "og:description", S.seoDesc);
@@ -82,8 +96,9 @@ function llms(S, pages) {
 function finish(S, pages, hero) {
   // Date de publication, lue par l'écran « Santé du site »
   fs.writeFileSync(path.join(OUT, "version.json"), JSON.stringify({ built_at: new Date().toISOString(), pages: pages.length }) + "\n");
-  sitemap(["mariage.html", ...pages.map((p) => p.file)]);
+  sitemap([{ file: "mariage.html" }, ...pages]);
   homepage(S, hero);
+  wedding(S);
   llms(S, pages);
   shareImage(S);
   bundles();
@@ -105,7 +120,7 @@ function shareImage(S) {
 function bundles() {
   const js = path.join(OUT, "assets/js"), swap = {};
   for (const entry of ["site", "mariage"]) {
-    fs.writeFileSync(path.join(js, entry + ".b.js"), bundle(js, entry));
+    fs.writeFileSync(path.join(js, entry + ".b.js"), "globalThis.LR_PHOTOS = " + JSON.stringify(COPIES) + ";\n" + bundle(js, entry));
     swap['src="assets/js/' + entry + '.js"'] = 'src="assets/js/' + entry + '.b.js"';
   }
   for (const f of fs.readdirSync(OUT).filter((x) => x.endsWith(".html"))) {
@@ -129,14 +144,16 @@ function narrowCsp() {
   walk(OUT);
 }
 
-function sitemap(files) {
-  const urls = [BASE + "/", ...files.map((f) => BASE + "/" + f)];
+function sitemap(pages) {
+  const urls = [{ u: BASE + "/" }, ...pages.map((p) => ({ u: BASE + "/" + p.file, images: p.images }))];
   fs.writeFileSync(path.join(OUT, "sitemap.xml"),
-    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-    urls.map((u, i) => "  <url><loc>" + esc(u) + "</loc>" + (i ? "<priority>0.7</priority>" : "<priority>1.0</priority>") + "</url>").join("\n") +
+    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' +
+    urls.map(({ u, images }, i) => "  <url><loc>" + esc(u) + "</loc>" + (i ? "<priority>0.7</priority>" : "<priority>1.0</priority>") + (images || []).map((x) => "<image:image><image:loc>" + esc(x) + "</image:loc></image:image>").join("") + "</url>").join("\n") +
     "\n</urlset>\n");
 }
 
+// Photos copiées dans la publication : { fichier Supabase → début du nom publié }
+const COPIES = {};
 if (!SB.url || !SB.key) {
   console.log("Supabase n'est pas encore branché (config.js vide) : site publié sans pages de séances.");
   finish(merge({}), []);
@@ -152,7 +169,7 @@ async function rest(q) {
 let rows, portfolio;
 try {
   [rows, portfolio] = await Promise.all([
-    rest("site_settings?select=content&id=eq.1"),
+    rest("site_public?select=content&id=eq.1").then((x) => (x.length ? x : Promise.reject())).catch(() => rest("site_settings?select=content&id=eq.1")),
     rest("portfolio?select=*"),
   ]);
 } catch (e) {
@@ -163,14 +180,39 @@ try {
   process.exit(0);
 }
 const content = (rows[0] && rows[0].content) || {};
-const publicUrl = (p) => SB.url + "/storage/v1/object/public/portfolio/" + String(p).split("/").map(encodeURIComponent).join("/");
+const remoteUrl = (p) => SB.url + "/storage/v1/object/public/portfolio/" + String(p).split("/").map(encodeURIComponent).join("/");
+const abs = (u) => (/^https?:/.test(u) ? u : BASE + "/" + u);
+
+// Copie des photos, avec un nom parlant (« mariage-angers-… ») pris dans la première séance qui les montre.
+// Une photo dont une taille n'a pas pu être copiée garde son adresse Supabase : le site reste complet.
+await (async () => {
+  const where = {};
+  (Array.isArray(content.stories) ? content.stories : []).filter((s) => s && s.show !== false && Array.isArray(s.photos)).forEach((s) => s.photos.forEach((r) => { where[r] = where[r] || story.slugify([s.kind, s.place].filter(Boolean).join(" ")); }));
+  const todo = portfolio.filter((p) => /^[\w.-]+$/.test(p.storage_path)), dir = path.join(OUT, "photos");
+  fs.mkdirSync(dir, { recursive: true });
+  const one = async (p) => {
+    const slug = where[p.storage_path] || "photographe", files = [p.storage_path, p.thumb_path, p.mid_path].filter(Boolean);
+    try {
+      const got = await Promise.all(files.map(async (f) => {
+        const res = await fetch(remoteUrl(f), { signal: AbortSignal.timeout(30000) });
+        if (!res.ok || !/^image\//.test(res.headers.get("content-type") || "")) throw new Error(f + " : " + res.status);
+        return Buffer.from(await res.arrayBuffer());
+      }));
+      files.forEach((f, i) => fs.writeFileSync(path.join(dir, slug + "-" + path.basename(f)), got[i]));
+      COPIES[p.storage_path] = slug;
+    } catch (e) { console.log("::warning::Photo non copiée, elle reste servie par Supabase (" + e.message + ")"); }
+  };
+  await Promise.all([...Array(6)].map(async () => { while (todo.length) await one(todo.shift()); }));
+  console.log(Object.keys(COPIES).length + " photo(s) copiée(s) sur " + portfolio.length + ".");
+})();
+const pfUrl = (p, f) => (COPIES[p.storage_path] ? "photos/" + COPIES[p.storage_path] + "-" + f : remoteUrl(f));
 const lib = {};
 portfolio.forEach((p) => { lib[p.storage_path] = p; });
 const DEMO = new Set(fs.readdirSync(path.join(ROOT, "assets/img/demo")).map((f) => f.replace(/\.webp$/, "")));
 // Mêmes tailles que core.js : vignette, intermédiaire, originale
 const ssOf = (p) => { const w = p.width || 1200, c = [[p.thumb_path, p.thumb_width], [p.mid_path, p.mid_width]].filter(([u, sw]) => u && sw && sw < w).sort((a, b) => a[1] - b[1]);
-  return c.length ? c.map(([u, sw]) => publicUrl(u) + " " + sw + "w").join(", ") + ", " + publicUrl(p.storage_path) + " " + w + "w" : ""; };
-const imgOf = (r) => lib[r] ? { src: publicUrl(r), ss: ssOf(lib[r]), w: lib[r].width || 1200, h: lib[r].height || 800, alt: lib[r].caption || "", pos: lib[r].focus_x != null ? lib[r].focus_x + "% " + lib[r].focus_y + "%" : "" }
+  return c.length ? c.map(([u, sw]) => pfUrl(p, u) + " " + sw + "w").join(", ") + ", " + pfUrl(p, p.storage_path) + " " + w + "w" : ""; };
+const imgOf = (r) => lib[r] ? { src: pfUrl(lib[r], r), share: pfUrl(lib[r], lib[r].mid_path || r), ss: ssOf(lib[r]), w: lib[r].width || 1200, h: lib[r].height || 800, alt: lib[r].caption || "", pos: lib[r].focus_x != null ? lib[r].focus_x + "% " + lib[r].focus_y + "%" : "" }
   : DEMO.has(r) ? { src: "assets/img/demo/" + r + ".webp", w: 1200, h: 800 } : null;
 
 // Mêmes règles que site.js : séances visibles ; les séances d'exemple n'ont pas de page
@@ -181,7 +223,7 @@ const href = (s) => isDemo(s) ? "index.html#seance-" + s.id : story.storyFile(s)
 // 4. Une page par séance, à partir de index.html
 function setMeta(html, attr, key, val) {
   const re = new RegExp('<meta ' + attr + '="' + key + '" content="[^"]*">');
-  return re.test(html) ? html.replace(re, '<meta ' + attr + '="' + key + '" content="' + esc(val) + '">') : html;
+  return re.test(html) ? html.replace(re, () => '<meta ' + attr + '="' + key + '" content="' + esc(val) + '">') : html;
 }
 const files = [];
 stories.forEach((s, k) => {
@@ -191,33 +233,35 @@ stories.forEach((s, k) => {
   const nx = stories.length > 1 ? stories[(k + 1) % stories.length] : null;
   const file = story.storyFile(s), url = BASE + "/" + file, title = story.storyTitle(s), desc = story.storyDesc(s);
   let h = INDEX;
-  h = h.replace(/<title>[^<]*<\/title>/, "<title>" + esc(title) + "</title>");
+  h = h.replace(/<title>[^<]*<\/title>/, () => "<title>" + esc(title) + "</title>");
   h = setMeta(h, "name", "description", desc);
   h = setMeta(h, "property", "og:title", title);
   h = setMeta(h, "property", "og:description", desc);
   h = setMeta(h, "property", "og:url", url);
   h = setMeta(h, "property", "og:type", "article");
-  h = setMeta(h, "property", "og:image", pics[0].src);
-  h = setMeta(h, "name", "twitter:image", pics[0].src);
+  // Aperçu de partage : une photo en largeur si la séance en a une, en taille intermédiaire (plus légère)
+  const og = pics.find((p) => p.w > p.h) || pics[0];
+  h = setMeta(h, "property", "og:image", abs(og.share || og.src));
+  h = setMeta(h, "name", "twitter:image", abs(og.share || og.src));
   h = h.replace(/<meta property="og:image:(width|height)" content="[^"]*">\n?/g, "");
-  h = h.replace(/<link rel="canonical" href="[^"]*">/, '<link rel="canonical" href="' + esc(url) + '">');
+  h = h.replace(/<link rel="canonical" href="[^"]*">/, () => '<link rel="canonical" href="' + esc(url) + '">');
   const ld = {
     "@context": "https://schema.org", "@type": "ImageGallery", name: s.title, description: desc, url,
-    image: pics.slice(0, 6).map((p) => p.src),
+    image: pics.slice(0, 6).map((p) => abs(p.src)),
     contentLocation: s.place ? { "@type": "Place", name: s.place } : undefined,
     author: { "@type": "ProfessionalService", "@id": BASE + "/#lau-rie", name: "lau.rie", url: BASE + "/" },
   };
   h = h.replace(/(<script type="application\/ld\+json" id="ld">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(ld).replace(/</g, "\\u003c") + b);
-  h = h.replace("<body>", '<body data-seance="' + esc(story.storyKey(s)) + '">');
+  h = h.replace("<body>", () => '<body data-seance="' + esc(story.storyKey(s)) + '">');
   // Liens internes : vers l'accueil (sauf les symboles SVG <use href="#…">)
   h = h.replace(/(<a\b[^>]*?\shref=")#/g, "$1index.html#");
   h = h.replace('<a class="skip" href="index.html#contenu">', '<a class="skip" href="#st-body">');
   h = h.replace('<div id="v-home">', '<div id="v-home" hidden>').replace('<div id="v-story" hidden>', '<div id="v-story">');
   const nxImg = nx ? imgOf(nx.photos[0]) : null;
   h = h.replace('<main class="wrap story" id="st-body"></main>',
-    '<main class="wrap story" id="st-body" tabindex="-1">' + story.storyHtml(s, pics, nx, nxImg, href, "index.html#contact") + "</main>");
+    () => '<main class="wrap story" id="st-body" tabindex="-1">' + story.storyHtml(s, pics, nx, nxImg, href, "index.html#contact") + "</main>");
   fs.writeFileSync(path.join(OUT, file), h);
-  files.push({ file, title: s.title + (s.place ? ", " + String(s.kind || "").toLowerCase() + " à " + s.place : "") });
+  files.push({ file, images: pics.map((p) => abs(p.src)), title: s.title + (s.place ? ", " + String(s.kind || "").toLowerCase() + " à " + s.place : "") });
 });
 finish(merge(content), files, imgOf((content.slots && content.slots.hero1) || "m-sunset"));
 console.log(files.length + " page(s) de séance créée(s) : " + (files.map((f) => f.file).join(", ") || "aucune"));

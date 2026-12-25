@@ -63,9 +63,9 @@
       <div class="who"><span class="serif" id="g-who"></span><span id="g-count"></span></div>
       <div class="cols" id="cols" role="group" aria-label="Collections"></div>
       <div class="acts">
-        <button class="icon-btn" type="button" id="b-favs" aria-pressed="false" aria-label="Afficher mes favorites"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg><span class="lbl">Favorites</span><span class="badge" id="fav-n">0</span></button>
+        <button class="icon-btn" type="button" id="b-favs" aria-pressed="false" aria-label="Favorites 0, n'afficher que celles-ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg><span class="lbl">Favorites</span><span class="badge" id="fav-n">0</span></button>
         <button class="icon-btn" type="button" id="b-dl" aria-label="Télécharger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="lbl">Télécharger</span></button>
-        <button class="icon-btn" type="button" id="b-rev" aria-label="Laisser un avis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg><span class="lbl">Votre avis</span></button>
+        <button class="icon-btn" type="button" id="b-rev" aria-label="Votre avis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg><span class="lbl">Votre avis</span></button>
         <button class="icon-btn" type="button" id="b-share" aria-label="Partager"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8.5 12.5l7-4M8.5 14.5l7 4M18.5 7a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM8.5 13.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM18.5 20a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"/></svg><span class="lbl">Partager</span></button>
       </div>
     </div>
@@ -89,7 +89,7 @@
 </main>
 
 <div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="Photo en grand">
-  <div class="lb-top"><span class="count" id="lb-n"></span><div style="display:flex;gap:4px">
+  <div class="lb-top"><span class="count" id="lb-n" aria-live="polite"></span><div style="display:flex;gap:4px">
     <button class="icon-btn" type="button" id="lb-fav" aria-pressed="false" aria-label="Favorite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg><span class="lbl" aria-hidden="true">Favorite</span></button>
     <button class="icon-btn" type="button" id="lb-hide" aria-pressed="false" aria-label="Masquer aux invités"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 8.5 4.2 9.5 6-.4.8-1.3 2.1-2.6 3.4M6.6 7.6C4.6 8.9 3.2 10.8 2.5 12c1 1.8 4.5 6 9.5 6 1.6 0 3-.4 4.3-1.1M9.9 9.9a3 3 0 004.2 4.2"/></svg><span class="lbl" aria-hidden="true">Masquer</span></button>
     <button class="icon-btn" type="button" id="lb-dl" aria-label="Télécharger cette photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="lbl" aria-hidden="true">Télécharger</span></button>

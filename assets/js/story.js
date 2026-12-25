@@ -32,18 +32,30 @@ export function storyTitle(s) {
 export function storyDesc(s) {
   const t = String(s.text || "").replace(/\s+/g, " ").trim();
   const head = [s.kind, s.place, s.when].filter(Boolean).join(", ");
-  const d = (head ? head + ". " : "") + t;
+  // Sans texte : une phrase générale, pour que Google ait plus que trois mots
+  const d = (head ? head + ". " : "") + (t || "Séance photo en lumière naturelle par lau.rie, photographe de mariage, de famille et de portrait en Anjou.");
   return d.length > 160 ? d.slice(0, 157).replace(/\s+\S*$/, "") + "…" : d;
 }
 
+// Largeur dessinée sur téléphone : la première photo remplit un cadre 4/3, les 3e et 4e de chaque groupe sont à deux par ligne
+const phoneW = (d, i) => (i === 0 ? Math.ceil(92 * Math.max(1, d.w / d.h / (4 / 3))) : i % 4 === 2 || i % 4 === 3 ? 46 : 92) + "vw";
 // pics : [{ src, w, h, alt }] ; nx / nxImg : séance suivante et sa photo ; href(s) : lien vers une séance
 export function storyHtml(s, pics, nx, nxImg, href, contactHref) {
   return '<header class="st-head"><div><h1 class="serif">' + esc(s.title) + '</h1><p class="st-meta">' + [s.kind, s.place, s.when].filter(Boolean).map(esc).join(" · ") + '</p></div><p class="st-lede">' + esc(s.text) + "</p></header>" +
-    '<div class="st-grid">' + pics.map((d, i) => '<figure class="rv on"><div class="ph"><img src="' + esc(d.src) + '"' + (d.ss ? ' srcset="' + esc(d.ss) + '" sizes="' + (i ? "(max-width: 760px) 100vw, 50vw" : "(max-width: 760px) 100vw, 66vw") + '"' : "") + ' width="' + d.w + '" height="' + d.h + '"' + (d.pos ? ' style="object-position:' + esc(d.pos) + '"' : "") + ' alt="' + esc(d.alt || s.title + ", photo " + (i + 1)) + '"' + (i ? ' loading="lazy"' : "") + "></div></figure>").join("") + "</div>" +
-    '<div class="st-end">' + (nx ? '<a class="st-next" href="' + esc(href(nx)) + '"><div class="ph">' + (nxImg ? '<img alt="" loading="lazy" src="' + esc(nxImg.src) + '"' + (nxImg.ss ? ' srcset="' + esc(nxImg.ss) + '" sizes="(max-width: 760px) 100vw, 33vw"' : "") + ">" : "") + '</div><div><span>Séance suivante</span><b>' + esc(nx.title) + "</b></div></a>" : "") +
+    '<div class="st-grid">' + pics.map((d, i) => '<figure class="rv on"><div class="ph"><img src="' + esc(d.src) + '"' + (d.ss ? ' srcset="' + esc(d.ss) + '" sizes="' + "(max-width: 760px) " + phoneW(d, i) + (i ? ", 50vw" : ", 66vw") + '"' : "") + ' width="' + d.w + '" height="' + d.h + '"' + (d.pos ? ' style="object-position:' + esc(d.pos) + '"' : "") + ' alt="' + esc(d.alt || s.title + ", photo " + (i + 1)) + '"' + (i ? ' loading="lazy"' : "") + "></div></figure>").join("") + "</div>" +
+    '<div class="st-end">' + (nx ? '<a class="st-next" href="' + esc(href(nx)) + '"><div class="ph">' + (nxImg ? '<img alt="" loading="lazy" src="' + esc(nxImg.src) + '"' + (nxImg.ss ? ' srcset="' + esc(nxImg.ss) + '" sizes="' + Math.ceil(96 * Math.max(1, nxImg.w / nxImg.h)) + 'px"' : "") + ">" : "") + '</div><div><span>Séance suivante</span><b>' + esc(nx.title) + "</b></div></a>" : "") +
     '<div class="st-cta"><p>Une histoire à raconter ?</p><a class="btn" href="' + esc(contactHref || "#contact") + '">Parlons de votre séance</a></div></div>';
 }
 
+// Page Mariage : la prestation, rattachée à la fiche « entreprise » de l'accueil
+export function weddingLd(site, base) {
+  const S = site || {}, root = String(base || "").replace(/\/+$/, "");
+  return {
+    "@context": "https://schema.org", "@type": "Service", name: "Photographe de mariage", serviceType: "Reportage photo de mariage", url: root + "/mariage.html",
+    provider: { "@type": "ProfessionalService", "@id": root + "/#lau-rie", name: "lau.rie", url: root + "/" },
+    areaServed: String(S.area || "").split(/\s*,\s*/).filter(Boolean).map((name) => ({ "@type": "Place", name })),
+  };
+}
 // Fiche « entreprise » lue par Google et les assistants IA (schema.org), partagée par le site
 // et par la création des pages. site : contenu du site (textes, tarifs, légal) ; base : adresse officielle.
 export function businessLd(site, base) {

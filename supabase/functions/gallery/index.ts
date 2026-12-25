@@ -9,8 +9,8 @@
 //
 // Deux codes par galerie : celui des clients (« owner ») et celui de leurs invités (« guest »).
 // Les invités ne voient pas les photos masquées, ne peuvent ni envoyer de sélection ni écrire d'avis.
-// Le bucket « galleries » est privé : les visiteurs ne reçoivent que des URL signées (3 h).
-// Anti force brute : 10 codes faux par adresse IP en 15 minutes, 5 messages de contact par heure.
+// Le bucket « galleries » est privé : les visiteurs ne reçoivent que des URL signées (12 h).
+// Anti force brute : 10 codes faux par visiteur en 15 minutes, 5 messages de contact par heure (11e migration).
 // Déploiement : supabase functions deploy gallery --no-verify-jwt
 
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -24,12 +24,11 @@ const supabase = createClient(
 const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "*").split(",").map((s) => s.trim()).filter(Boolean);
 // Liens des photos valables 12 h : la galerie les réutilise d'une visite à l'autre (cache du navigateur)
 const URL_TTL = 60 * 60 * 12;
-const MAX_FAILS = 10;
-const FAIL_WINDOW_MS = 15 * 60_000;
-const MAX_FAILS_ALL = 200;           // plafond global (attaque répartie sur beaucoup d'adresses)
-const MAX_CONTACTS = 5;
-const MAX_CONTACTS_ALL = 40;
-const CONTACT_WINDOW_MS = 60 * 60_000;
+// Essais de codes : 10 échecs par quart d'heure et par visiteur (fonction SQL code_attempt, 11e migration)
+const CONTACT_WINDOW_S = 60 * 60;
+const MAX_CONTACTS = 5;              // par heure et par visiteur
+const CONTACTS_MAIL = 40;            // au-delà, en tout : message enregistré, mais sans e-mail
+const MAX_CONTACTS_ALL = 400;        // au-delà, en tout : refus
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -80,7 +79,7 @@ Deno.serve(async (req) => {
   try {
     // Vérification de l'espace photographe (écran « Santé du site ») : aucune donnée renvoyée
     if (body.action === "health") {
-      return json({ ok: true, version: "2026-11-27", mails: Boolean(Deno.env.get("RESEND_API_KEY") && Deno.env.get("NOTIFY_EMAIL")) }, 200, headers);
+      return json({ ok: true, version: "2026-12-24", mails: Boolean(Deno.env.get("RESEND_API_KEY") && Deno.env.get("NOTIFY_EMAIL")) }, 200, headers);
     }
     if (body.action === "contact") {
       const r = await contact(body, ip);
@@ -90,23 +89,15 @@ Deno.serve(async (req) => {
     const code = str(body.code, 64);
     if (!code) return json({ error: "Entrez le code reçu avec votre lien." }, 400, headers);
 
-    // Trop d'échecs récents depuis cette adresse -> 429
-    const since = new Date(Date.now() - FAIL_WINDOW_MS).toISOString();
-    // Les deux compteurs et la recherche du code partent en même temps
-    const [mine, all, found] = await Promise.all([
-      supabase.from("access_attempts").select("id", { count: "exact", head: true })
-        .eq("ip", ip).eq("success", false).eq("slug", "code").gte("created_at", since),
-      supabase.from("access_attempts").select("id", { count: "exact", head: true })
-        .eq("success", false).eq("slug", "code").gte("created_at", since),
-      supabase.rpc("gallery_by_code", { p_code: code }),
-    ]);
-    if ((mine.count ?? 0) >= MAX_FAILS || (all.count ?? 0) >= MAX_FAILS_ALL) {
+    // Compte, vérifie et enregistre l'essai en une seule opération : une rafale de requêtes
+    // simultanées ne peut pas passer entre le comptage et l'enregistrement.
+    const { data: rows, error } = await supabase.rpc("code_attempt", { p_ip: ip, p_code: code });
+    if (error) throw error;
+    const row = (rows ?? [])[0] as { blocked: boolean; gallery_id: string | null; role: "owner" | "guest"; state: string } | undefined;
+    if (!row || row.blocked) {
       return json({ error: "Trop de tentatives. Réessayez dans 15 minutes." }, 429, headers);
     }
-    const { data: rows, error } = found;
-    if (error) throw error;
-    const hit = (rows ?? [])[0] as { gallery_id: string; role: "owner" | "guest"; state: string } | undefined;
-    await supabase.from("access_attempts").insert({ ip, slug: "code", success: Boolean(hit) });
+    const hit = row.gallery_id ? { gallery_id: row.gallery_id, role: row.role, state: row.state } : null;
     if (!hit) {
       return json({ error: "Ce code ne correspond à aucune galerie. Vérifiez-le ou demandez-le à votre photographe." }, 401, headers);
     }
@@ -154,6 +145,27 @@ Deno.serve(async (req) => {
   }
 });
 
+// Toutes les photos : la base répond par pages de 1 000 lignes au plus
+async function allPhotos(gid: string, owner: boolean) {
+  // deno-lint-ignore no-explicit-any
+  const out: any[] = [];
+  for (let i = 0; ; i += 1000) {
+    let q = supabase.from("photos").select("*").eq("gallery_id", gid);
+    if (!owner) q = q.eq("hidden_from_guests", false);
+    const { data, error } = await q.order("position").order("created_at").order("id").range(i, i + 999);
+    if (error) return { data: null, error };
+    out.push(...(data ?? []));
+    if ((data ?? []).length < 1000) return { data: out, error: null };
+  }
+}
+
+// Liens signés par lots, dans l'ordre demandé
+async function signAll(paths: string[], opts?: { download: boolean }) {
+  const lots = Array.from({ length: Math.ceil(paths.length / 500) }, (_, k) => paths.slice(k * 500, k * 500 + 500));
+  const res = await Promise.all(lots.map((l) => supabase.storage.from("galleries").createSignedUrls(l, URL_TTL, opts)));
+  return { data: res.flatMap((r, k) => r.data ?? lots[k].map(() => ({ signedUrl: "" }))) };
+}
+
 async function openGallery(gid: string, role: "owner" | "guest") {
   const owner = role === "owner";
   const { data: g, error } = await supabase
@@ -162,14 +174,9 @@ async function openGallery(gid: string, role: "owner" | "guest") {
     .eq("id", gid).single();
   if (error) throw error;
 
-  // « * » : la colonne du point important (6e migration) est lue si elle existe
-  let q = supabase.from("photos")
-    .select("*")
-    .eq("gallery_id", gid);
-  if (!owner) q = q.eq("hidden_from_guests", false);
   // Photos, dernière sélection, avis et compteur de visites : en parallèle
   const [{ data: photos, error: pErr }, sel, rev] = await Promise.all([
-    q.order("position").order("created_at"),
+    allPhotos(gid, owner),
     owner
       ? supabase.from("selections").select("photo_ids, notes, created_at").eq("gallery_id", gid)
         .order("created_at", { ascending: false }).limit(1).maybeSingle()
@@ -181,14 +188,13 @@ async function openGallery(gid: string, role: "owner" | "guest") {
 
   const list = photos ?? [];
   const paths = list.map((p) => p.preview_path);
-  const bucket = supabase.storage.from("galleries");
   // Miniatures (7e migration) : la grille charge une image légère, le plein écran l'aperçu 2 048 px
   const thumbPaths = list.map((p) => p.thumb_path).filter(Boolean) as string[];
   const [pv, dl, tb] = paths.length
     ? await Promise.all([
-      bucket.createSignedUrls(paths, URL_TTL),
-      g.allow_download ? bucket.createSignedUrls(paths, URL_TTL, { download: true }) : Promise.resolve({ data: [] }),
-      thumbPaths.length ? bucket.createSignedUrls(thumbPaths, URL_TTL) : Promise.resolve({ data: [] }),
+      signAll(paths),
+      g.allow_download ? signAll(paths, { download: true }) : Promise.resolve({ data: [] }),
+      thumbPaths.length ? signAll(thumbPaths) : Promise.resolve({ data: [] }),
     ])
     : [{ data: [] }, { data: [] }, { data: [] }];
   const previews = pv.data ?? [], downloads = dl.data ?? [];
@@ -301,13 +307,9 @@ async function saveFavs(gid: string, role: "owner" | "guest", body: Record<strin
     }));
     if (counts.reduce((n, c) => n + (c.count ?? 0), 0) !== ids.length) return { status: 400, body: { error: "Requête invalide" } };
   }
-  const { error: dErr } = await supabase.from("photo_favs").delete().eq("gallery_id", gid).eq("visitor", visitor);
-  if (dErr) throw dErr;
-  if (ids.length) {
-    const { error } = await supabase.from("photo_favs")
-      .insert(ids.map((photo_id) => ({ gallery_id: gid, photo_id, visitor, role })));
-    if (error) throw error;
-  }
+  // Remplacés d'un coup (12e migration) : une coupure ne peut plus laisser une liste vide
+  const { error } = await supabase.rpc("save_favs", { p_gallery: gid, p_visitor: visitor, p_role: role, p_ids: ids });
+  if (error) throw error;
   return { status: 200, body: { ok: true } };
 }
 
@@ -350,21 +352,22 @@ async function contact(body: Record<string, unknown>, ip: string) {
   if (!email || !EMAIL.test(email)) return { status: 400, body: { error: "Votre e-mail semble incomplet." } };
   if (!message || message.length < 5) return { status: 400, body: { error: "Écrivez quelques mots sur votre projet." } };
 
-  const since = new Date(Date.now() - CONTACT_WINDOW_MS).toISOString();
-  const { count } = await supabase.from("access_attempts").select("id", { count: "exact", head: true })
-    .eq("ip", ip).eq("slug", "contact").gte("created_at", since);
-  const { count: all } = await supabase.from("access_attempts").select("id", { count: "exact", head: true })
-    .eq("slug", "contact").gte("created_at", since);
-  if ((count ?? 0) >= MAX_CONTACTS || (all ?? 0) >= MAX_CONTACTS_ALL) {
+  const { data: lim, error: limErr } = await supabase.rpc("rate_take", {
+    p_ip: ip, p_slug: "contact", p_group: "contact", p_seconds: CONTACT_WINDOW_S, p_max_ip: MAX_CONTACTS, p_max_slug: MAX_CONTACTS_ALL,
+  });
+  if (limErr) throw limErr;
+  const slot = (lim ?? [])[0] as { allowed: boolean; by_slug: number } | undefined;
+  if (!slot?.allowed) {
     return { status: 429, body: { error: "Plusieurs messages viennent d'être envoyés. Réessayez dans une heure ou écrivez directement par e-mail." } };
   }
-  await supabase.from("access_attempts").insert({ ip, slug: "contact", success: true });
 
   const { error } = await supabase.from("booking_requests").insert({
     name, email, kind: kind || null, service: kind || null, message: when ? `Date envisagée : ${when}\n\n${message}` : message,
   });
   if (error) throw error;
 
+  // Afflux anormal : le message est gardé dans « Demandes », sans noyer la boîte mail
+  if (slot.by_slug >= CONTACTS_MAIL) return { status: 200, body: { ok: true } };
   await notify(`Nouveau message : ${name}${kind ? " (" + kind.toLowerCase() + ")" : ""}`,
     `<p><strong>${esc(name)}</strong> (${esc(email)})${kind ? ", séance " + esc(kind.toLowerCase()) : ""}${when ? ", " + esc(when) : ""}</p><blockquote>${esc(message).replace(/\n/g, "<br>")}</blockquote><p>Répondez directement à cet e-mail.</p>`,
     email);

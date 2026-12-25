@@ -21,7 +21,7 @@ const supabase = createClient(
 
 const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "*").split(",").map((s) => s.trim()).filter(Boolean);
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const WINDOW_MS = 60 * 60 * 1000;
+const WINDOW_S = 60 * 60;
 const MAX_PER_IP = 5, MAX_PER_EMAIL = 3;
 const RESEND_URL = Deno.env.get("RESEND_API_URL") ?? "https://api.resend.com/emails"; // remplaçable pour les tests
 
@@ -86,43 +86,48 @@ Deno.serve(async (req) => {
     // Anti-abus : par adresse IP et par e-mail (l'e-mail n'est conservé que sous forme d'empreinte)
     const ip = clientIp(req);
     const tag = "reset:" + await sha(email);
-    const since = new Date(Date.now() - WINDOW_MS).toISOString();
-    const [{ count: byIp }, { count: byMail }] = await Promise.all([
-      supabase.from("access_attempts").select("id", { count: "exact", head: true }).eq("ip", ip).like("slug", "reset:%").gte("created_at", since),
-      supabase.from("access_attempts").select("id", { count: "exact", head: true }).eq("slug", tag).gte("created_at", since),
-    ]);
-    if ((byIp ?? 0) >= MAX_PER_IP || (byMail ?? 0) >= MAX_PER_EMAIL) {
+    const { data: lim, error: limErr } = await supabase.rpc("rate_take", {
+      p_ip: ip, p_slug: tag, p_group: "reset:", p_seconds: WINDOW_S, p_max_ip: MAX_PER_IP, p_max_slug: MAX_PER_EMAIL,
+    });
+    if (limErr) throw limErr;
+    if (!(lim ?? [])[0]?.allowed) {
       return json({ error: "Plusieurs demandes viennent d'être faites. Réessayez dans une heure." }, 429, headers);
     }
-    await supabase.from("access_attempts").insert({ ip, slug: tag, success: true });
 
-    // Lien de réinitialisation : seulement pour un compte administrateur
-    const { data: link, error } = await supabase.auth.admin.generateLink({ type: "recovery", email });
-    if (error || !link?.user || !link.properties?.hashed_token) return json(OK, 200, headers);
-    const { data: admin } = await supabase.from("admins").select("user_id").eq("user_id", link.user.id).maybeSingle();
-    if (!admin) return json(OK, 200, headers);
-
-    const url = base + "/admin.html#reset=" + encodeURIComponent(link.properties.hashed_token);
-    const res = await fetch(RESEND_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from,
-        to: email,
-        subject: "Choisir un nouveau mot de passe",
-        html: mailHtml(url),
-        text: "Bonjour,\n\nVous avez demandé à changer le mot de passe de votre espace photographe lau.rie.\n\n" +
-          "Ouvrez ce lien pour en choisir un nouveau (valable une heure, une seule fois) :\n" + url +
-          "\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : votre mot de passe actuel reste valable.\n\nlau.rie",
-      }),
-    });
-    if (!res.ok) console.error("e-mail refusé", res.status, (await res.text().catch(() => "")).slice(0, 300));
+    // Réponse immédiate, envoi ensuite : le temps de réponse ne dit pas si le compte existe
+    const job = sendLink(email, key, from, base).catch((e) => console.error("mot-de-passe", e));
+    const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+    if (rt) rt.waitUntil(job);
     return json(OK, 200, headers);
   } catch (e) {
     console.error("mot-de-passe", e);
     return json({ error: "Envoi impossible pour le moment. Réessayez dans quelques minutes.", fallback: true }, 500, headers);
   }
 });
+
+// Lien de réinitialisation : seulement pour un compte administrateur
+async function sendLink(email: string, key: string, from: string, base: string) {
+  const { data: link, error } = await supabase.auth.admin.generateLink({ type: "recovery", email });
+  if (error || !link?.user || !link.properties?.hashed_token) return;
+  const { data: admin } = await supabase.from("admins").select("user_id").eq("user_id", link.user.id).maybeSingle();
+  if (!admin) return;
+
+  const url = base + "/admin.html#reset=" + encodeURIComponent(link.properties.hashed_token);
+  const res = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: email,
+      subject: "Choisir un nouveau mot de passe",
+      html: mailHtml(url),
+      text: "Bonjour,\n\nVous avez demandé à changer le mot de passe de votre espace photographe lau.rie.\n\n" +
+        "Ouvrez ce lien pour en choisir un nouveau (valable une heure, une seule fois) :\n" + url +
+        "\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : votre mot de passe actuel reste valable.\n\nlau.rie",
+    }),
+  });
+  if (!res.ok) console.error("e-mail refusé", res.status, (await res.text().catch(() => "")).slice(0, 300));
+}
 
 // E-mail aux couleurs du site (styles en ligne : seuls compris par toutes les messageries)
 function mailHtml(url: string): string {

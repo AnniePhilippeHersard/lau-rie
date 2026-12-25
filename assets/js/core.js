@@ -9,6 +9,10 @@ export const euro = (n) => Number(n || 0).toLocaleString("fr-FR") + " €";
 // Les formules de mariage sont sur devis : leur montant reste enregistré mais ne s'affiche pas
 export const onQuote = (p) => /mariage/i.test(String((p && p.name) || ""));
 export const priceText = (p) => (onQuote(p) ? "Sur devis" : euro(p.price));
+// « Quatre à six semaines » au milieu d'une phrase
+export const lowFirst = (s) => { const t = String(s || "").trim(); return t.charAt(0).toLowerCase() + t.slice(1); };
+// Largeur réellement dessinée d'une photo qui remplit un cadre (une photo plus large que le cadre en déborde)
+export const coverW = (d, w, ratio) => Math.ceil(w * Math.max(1, d.w / d.h / ratio));
 export const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 // Stockage du navigateur : tout est protégé (navigation privée, stockage bloqué…)
@@ -33,10 +37,10 @@ export function toast(msg, ms = 3600) {
   toastT = setTimeout(() => el.classList.remove("show"), ms);
 }
 
-export function copy(text, note, ok) {
-  const done = () => { if (note) note.textContent = ok; };
-  try { navigator.clipboard.writeText(text).then(done, () => { if (note) note.textContent = text; }); }
-  catch { if (note) note.textContent = text; }
+export function copy(text, note, ok, after) {
+  const end = (done) => { if (note) note.textContent = done ? ok : text; if (after) after(done); };
+  try { navigator.clipboard.writeText(text).then(() => end(true), () => end(false)); }
+  catch { end(false); }
 }
 
 // Dates « AAAA-MM-JJ » ou ISO
@@ -80,7 +84,7 @@ export function makeImg(lib) {
       const p = lib[ref], w = p.width || 1200;
       // Jusqu'à trois tailles : vignette (≈ 1 000 px), intermédiaire (≈ 1 600 px), originale ; le navigateur prend la plus petite suffisante
       const ss = srcsetOf([[p.thumb, p.thumb_width], [p.mid, p.mid_width]], p.url, w);
-      return { src: p.url, ss, w, h: p.height || 800, alt: p.caption || "", pos: p.focus_x != null ? p.focus_x + "% " + p.focus_y + "%" : "" };
+      return { src: p.url, ss, w, h: p.height || 800, thumb: p.thumb || "", alt: p.caption || "", pos: p.focus_x != null ? p.focus_x + "% " + p.focus_y + "%" : "" };
     }
     return demoImg(ref) || (fallback ? demoImg(fallback) : null);
   };
@@ -193,8 +197,12 @@ export function setMeta(attr, key, val) {
 }
 
 // ---------------------------------------------------------------- fenêtres (sheets) et focus
-let lastFocus = null;
-let sheetEdited = false; // un champ de la fenêtre ouverte a été modifié et pas encore enregistré
+// Fenêtres ouvertes, la dernière au-dessus (choisir une photo depuis « Nouvelle séance » en ouvre deux) :
+// edited = un champ a été modifié et pas encore enregistré, from = d'où l'on vient (le focus y retourne)
+let opened = [];
+const topSheet = () => opened[opened.length - 1];
+export const sheetOpen = () => opened.length > 0;
+export function sheetTouched() { if (topSheet()) topSheet().edited = true; }
 const FIELDS = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([readonly]):not([disabled]), select:not([disabled]), textarea:not([readonly]):not([disabled])";
 const visible = (el) => el.offsetParent !== null;
 // Champ suivant de la même fenêtre (null pour le dernier)
@@ -204,8 +212,9 @@ function nextField(el) {
   return f[f.indexOf(el) + 1] || null;
 }
 export function openSheet(id) {
-  lastFocus = document.activeElement;
-  sheetEdited = false;
+  const from = document.activeElement;
+  opened = opened.filter((s) => s.id !== id);
+  opened.push({ id, edited: false, from });
   $(id).hidden = false;
   // Clavier du téléphone : « Suivant » tant qu'il reste un champ à remplir
   [...$(id).querySelectorAll(FIELDS)].filter(visible).forEach((el) => {
@@ -216,16 +225,23 @@ export function openSheet(id) {
     [...$(id).querySelectorAll("input:checked, button")].find(visible);
   if (f) f.focus();
 }
+const back = (s) => { if (s && s.from && document.body.contains(s.from)) s.from.focus(); };
+// Ferme seulement la fenêtre du dessus : celle d'en dessous garde ce qui a été saisi
+export function closeSheet() {
+  const s = opened.pop(); if (!s) return;
+  $(s.id).hidden = true; back(s);
+}
 // Fermeture après un enregistrement (ou sans rien de modifié)
 export function closeSheets() {
-  sheetEdited = false;
+  const first = opened[0]; opened = [];
   document.querySelectorAll(".sheet").forEach((s) => { s.hidden = true; });
-  if (lastFocus && document.body.contains(lastFocus)) lastFocus.focus();
+  back(first);
 }
 // Fermeture demandée (Annuler, Échap, toucher à côté) : rien de ce qui a été saisi ne se perd sans le vouloir
 function askClose() {
-  if (sheetEdited && !confirm("Ce que vous avez saisi n'est pas enregistré. Fermer quand même ?")) return;
-  closeSheets();
+  const s = topSheet();
+  if (s && s.edited && !confirm("Ce que vous avez saisi n'est pas enregistré. Fermer quand même ?")) return;
+  if (s) closeSheet(); else closeSheets();
 }
 export function initSheets() {
   document.querySelectorAll(".sheet").forEach((s) => {
@@ -239,7 +255,7 @@ export function initSheets() {
       downOut = false;
     });
     // Seul ce qui est tapé compte (cocher une option, comme dans « Télécharger », ne demande rien en fermant)
-    s.addEventListener("input", (e) => { if (e.target.matches("textarea, select, input:not([type=radio]):not([type=checkbox]):not([type=file])")) sheetEdited = true; });
+    s.addEventListener("input", (e) => { if (e.target.matches("textarea, select, input:not([type=radio]):not([type=checkbox]):not([type=file])")) { const o = opened.find((x) => x.id === s.id); if (o) o.edited = true; } });
     // Touche Entrée (« OK », « Suivant » du clavier) : passe au champ suivant au lieu d'enregistrer
     // et de fermer la fenêtre ; sur le dernier champ, elle enregistre comme avant
     s.addEventListener("keydown", (e) => {
@@ -260,7 +276,7 @@ export function initSheets() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Tab") return;
     const lb = $("lb"), drawer = $("drawer");
-    const box = [...document.querySelectorAll(".sheet")].find((s) => !s.hidden) || (lb && !lb.hidden && lb) || (drawer && drawer.classList.contains("open") && drawer);
+    const box = (topSheet() && $(topSheet().id)) || (lb && !lb.hidden && lb) || (drawer && drawer.classList.contains("open") && drawer);
     if (!box) return;
     const f = [...box.querySelectorAll("a[href], button:not([disabled]), input:not([disabled]), select, textarea")]
       .filter((el) => (el.offsetParent !== null || el.type === "radio") && !(el.type === "radio" && !el.checked));
@@ -353,7 +369,7 @@ export function makeLegal(SITE) {
         "<h2>3. Réservation et acompte</h2><p>La date est réservée à la signature du devis et au versement d\'un acompte de " + L("deposit", "pourcentage") + " %. Il s\'agit d\'un acompte : il engage les deux parties. Le solde est dû le jour de la séance, ou un mois avant pour un mariage.</p>" +
         "<h2>4. Droit de rétractation</h2><p>Si le contrat est conclu à distance ou en dehors d\'un lieu professionnel, vous disposez de quatorze jours pour vous rétracter, sans justification, en écrivant à " + mail + ". Si, à votre demande, la séance a lieu pendant ce délai, la part déjà réalisée reste due.</p>" +
         "<h2>5. Annulation et report</h2><p>Annulation par le client : l\'acompte reste acquis, sauf cas de force majeure. Annulation par la photographe : l\'intégralité des sommes versées est remboursée et elle vous aide à trouver un remplaçant. Un report à une autre date est proposé sans frais dans la mesure du possible.</p>" +
-        "<h2>6. Livraison</h2><p>Les photos sont sélectionnées et retouchées par la photographe, puis livrées dans une galerie privée en ligne sous " + L("delay", "délai portrait et famille") + (SITE.legal.delayWed && SITE.legal.delayWed !== SITE.legal.delay ? " (" + L("delayWed", "délai mariage") + " pour un mariage)" : "") + ". La galerie reste en ligne un an ; pensez à télécharger vos fichiers et à les sauvegarder. Les fichiers bruts ne sont pas fournis.</p>" +
+        "<h2>6. Livraison</h2><p>Les photos sont sélectionnées et retouchées par la photographe, puis livrées dans une galerie privée en ligne sous " + (SITE.legal.delay ? esc(lowFirst(SITE.legal.delay)) : L("delay", "délai portrait et famille")) + (SITE.legal.delayWed && SITE.legal.delayWed !== SITE.legal.delay ? " (" + esc(lowFirst(SITE.legal.delayWed)) + " pour un mariage)" : "") + ". La galerie reste en ligne un an ; pensez à télécharger vos fichiers et à les sauvegarder. Les fichiers bruts ne sont pas fournis.</p>" +
         "<h2>7. Droits d\'auteur et usage des photos</h2><p>La photographe reste l\'auteure des images. Vous pouvez les utiliser librement pour un usage privé et familial : impression, partage sur vos réseaux en citant lau.rie. Tout usage commercial demande un accord écrit. La photographe n\'utilise vos photos pour sa communication qu\'avec votre accord écrit.</p>" +
         "<h2>8. Responsabilité</h2><p>La photographe travaille avec du matériel en double pour limiter les risques. En cas de perte des fichiers ou d\'empêchement indépendant de sa volonté, sa responsabilité est limitée au remboursement des sommes versées.</p>" +
         "<h2>9. Données personnelles</h2><p>Voir la <a href=\"#confidentialite\">politique de confidentialité</a>.</p>" +

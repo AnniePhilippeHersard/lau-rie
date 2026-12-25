@@ -1,7 +1,7 @@
 // Devis : mise en page A4 aux couleurs de lau.rie, à enregistrer en PDF depuis le navigateur.
 // Réservée aux administratrices (lecture protégée par les règles de la base) ; le contenu est
 // celui figé à l'enregistrement du devis, informations de l'entreprise comprises.
-import { $, esc } from "./core.js";
+import { $, esc, lowFirst } from "./core.js";
 import { DEMO, getClient, siteBase } from "./api.js";
 
 const money = (n) => (Number(n) || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
@@ -31,13 +31,13 @@ function render(q) {
   $("dv-main").innerHTML =
     '<article class="dv-sheet">' +
     '<header class="dv-head"><div class="dv-brand"><svg class="dv-logo" viewBox="0 0 3060 798" role="img" aria-label="lau.rie"><use href="#lr-logo"/></svg><p>Photographe · ' + esc(S.city || "Nantes") + "</p></div>" +
-      '<div class="dv-title"><p class="dv-k">Devis</p><h1>' + esc(q.number) + "</h1><p>Établi le " + fd(issued) + "<br>Valable jusqu'au " + fd(until.toISOString()) + "</p></div></header>" +
+      '<div class="dv-title"><p class="dv-k">Devis</p><h1>' + esc(q.number) + "</h1><p>Établi le " + esc(fd(issued)) + "<br>Valable jusqu'au " + esc(isNaN(until) ? "" : fd(until.toISOString())) + "</p></div></header>" +
     '<section class="dv-parties">' +
       '<div><h2>Photographe</h2><p><b>' + esc(S.owner || "lau.rie") + "</b><br>" + line(S.status, S.address) + (S.siret ? "<br>SIRET " + esc(S.siret) : "") + "<br>" + line([S.phone, S.mail].filter(Boolean).join(" · "), site) + "</p></div>" +
       '<div><h2>Client</h2><p><b>' + esc(C.name || "") + "</b>" + (C.address || C.email || C.phone ? "<br>" + line(C.address, C.email, C.phone) : "") + "</p></div>" +
     "</section>" +
     '<section class="dv-presta"><h2>Prestation</h2><dl>' +
-      [["Séance", d.kind], ["Date", d.date ? fd(d.date) : d.dateText], ["Lieu", d.place], ["Livraison", d.delay ? "Galerie privée en ligne, sous " + d.delay : ""]]
+      [["Séance", d.kind], ["Date", d.date ? fd(d.date) : d.dateText], ["Lieu", d.place], ["Livraison", d.delay ? "Galerie privée en ligne, sous " + lowFirst(d.delay) : ""]]
         .filter((x) => x[1]).map((x) => "<div><dt>" + x[0] + "</dt><dd>" + esc(x[1]) + "</dd></div>").join("") +
     "</dl></section>" +
     '<table class="dv-lines"><thead><tr><th scope="col">Désignation</th><th scope="col" class="num">Qté</th><th scope="col" class="num">Prix unitaire</th><th scope="col" class="num">Montant</th></tr></thead><tbody>' +

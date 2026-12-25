@@ -1,7 +1,7 @@
 // Site public : accueil, pages des séances (#seance-…), pages légales, contact.
 import {
   $, esc, priceText, srcAttrs, reduce, store, toast, makeImg, mergeSite, slotRef, usesDemoPhotos, REVIEWS_DEMO,
-  makeLegal, setMeta, initTypo, EMAIL, DEMO_DIMS,
+  makeLegal, setMeta, initTypo, EMAIL, DEMO_DIMS, initSheets, lowFirst, coverW,
 } from "./core.js";
 import { DEMO, loadPublic, libraryOf, callGallery } from "./api.js";
 import { storyHtml, storyFile, findStory, storyTitle, storyDesc, businessLd } from "./story.js";
@@ -104,7 +104,8 @@ function menu(o) {
 $("menu-open").onclick = () => menu(true);
 $("menu-close").onclick = () => { menu(false); $("menu-open").focus(); };
 drawer.addEventListener("click", (e) => { if (e.target.closest("a")) menu(false); });
-drawer.addEventListener("keydown", (e) => { if (e.key === "Escape") { menu(false); $("menu-open").focus(); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawer.classList.contains("open")) { menu(false); $("menu-open").focus(); } });
+initSheets(); // garde le focus dans le menu ouvert
 
 // ------------------------------------------------------------------ photos de l'accueil
 // Photos 2 et 3 du grand tirage : téléchargées seulement juste avant leur apparition
@@ -224,7 +225,7 @@ function drawPrice(anim) {
   if (!p) { el.innerHTML = ""; return; }
   el.setAttribute("aria-labelledby", "pr-" + prSel);
   const d = priceImg(p);
-  el.innerHTML = '<div class="pr-txt"><h3>' + esc(p.name) + '</h3><span class="big">' + priceText(p) + "</span><p>" + esc(p.detail) + '</p><a class="btn ghost sm go" href="#contact" data-kind="' + kindOf(p.name) + '">Parler de cette formule</a></div><div class="ph pr-ph">' + (d ? '<img alt="" loading="lazy" src="' + esc(d.src) + '">' : "") + "</div>";
+  el.innerHTML = '<div class="pr-txt"><h3>' + esc(p.name) + '</h3><span class="big">' + priceText(p) + "</span><p>" + esc(p.detail) + '</p><a class="btn ghost sm go" href="#contact" data-kind="' + kindOf(p.name) + '">Parler de cette formule</a></div><div class="ph pr-ph">' + (d ? '<img alt="" loading="lazy"' + srcAttrs(d, coverW(d, 320, 4 / 5) + "px") + ' src="' + esc(d.src) + '">' : "") + "</div>";
   if (anim && !reduce) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
 }
 function pickPrice(i, focus) {
@@ -418,12 +419,26 @@ function applySite() {
   document.querySelectorAll("[data-mail]").forEach((a) => { a.href = "mailto:" + SITE.mail; a.textContent = SITE.mail; });
   document.querySelectorAll("[data-mail-only]").forEach((a) => { a.href = "mailto:" + SITE.mail; });
   document.querySelectorAll("[data-ig]").forEach((a) => { a.href = SITE.ig; });
+  const D = SITE.legal.delay || SITE.legal.delayWed, W = SITE.legal.delayWed;
+  if (D) {
+    const cap = D.charAt(0).toUpperCase() + D.slice(1);
+    document.querySelectorAll("[data-delay-cap]").forEach((el) => { el.textContent = cap; });
+    document.querySelectorAll("[data-delay-all]").forEach((el) => { el.textContent = cap + (W && lowFirst(W) !== lowFirst(D) ? ", " + lowFirst(W) + " pour un mariage" : ""); });
+  }
+  // Page d'une séance : l'accueil caché derrière n'est pas rempli (ses photos se chargeaient pour rien)
+  if (PAGE) { $("demo-credit").hidden = !usesDemoPhotos(SITE); return; }
   fillSlots(); drawWorks(); drawRun(); drawPrices(); drawReview(false); seo(); contactFormulas();
 }
 
 // ------------------------------------------------------------------ vues
 const LEGAL = ["mentions-legales", "confidentialite", "conditions"];
 const TITLES = { "mentions-legales": "Mentions légales", confidentialite: "Politique de confidentialité", conditions: "Conditions de prestation" };
+let routed = false; // premier affichage : le focus reste où le navigateur l'a mis
+// « Aller au contenu » : vers la partie affichée (et sans quitter les pages légales)
+document.querySelector(".skip").addEventListener("click", (e) => {
+  const to = !$("v-legal").hidden ? $("lg-title") : !$("v-story").hidden ? $("st-body") : $("contenu");
+  e.preventDefault(); to.tabIndex = -1; to.focus();
+});
 function route() {
   const h = PAGE ? "seance-" + PAGE : decodeURIComponent(location.hash.replace("#", ""));
   const view = LEGAL.includes(h) ? "legal" : h.startsWith("seance-") ? "story" : "home";
@@ -443,11 +458,13 @@ function route() {
     showLegal(h);
     document.title = TITLES[h] + " · lau.rie";
     window.scrollTo(0, 0);
+    if (routed) { $("lg-title").tabIndex = -1; $("lg-title").focus({ preventScroll: true }); }
   } else {
     document.title = SITE.seoTitle;
     stepsProgress();
     play();
   }
+  routed = true;
 }
 // ------------------------------------------------------------------ transition fluide accueil ↔ séance
 // La photo cliquée s'agrandit jusqu'à devenir celle du haut de la séance (navigateurs récents ;

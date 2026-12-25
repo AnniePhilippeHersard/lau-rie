@@ -1,6 +1,6 @@
 // Page Mariage : les mariages et les formules viennent du contenu du site (espace photographe),
 // comme l'accueil. Sans contenu (ou en démonstration), les séances et tarifs d'exemple s'affichent.
-import { $, esc, priceText, srcAttrs, makeImg, mergeSite, usesDemoPhotos, DEMO_DIMS } from "./core.js";
+import { $, esc, priceText, srcAttrs, makeImg, mergeSite, usesDemoPhotos, DEMO_DIMS, initSheets, lowFirst } from "./core.js";
 import { DEMO, loadPublic, libraryOf } from "./api.js";
 import { storyFile } from "./story.js";
 
@@ -24,6 +24,7 @@ openBtn.addEventListener("click", () => menu(true));
 $("menu-close").addEventListener("click", () => menu(false));
 drawer.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => menu(false)));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawer.classList.contains("open")) menu(false); });
+initSheets(); // garde le focus dans le menu ouvert
 document.querySelectorAll("[data-top]").forEach((b) => b.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" })));
 
 // ------------------------------------------------------------------ contenu
@@ -72,6 +73,7 @@ function drawForms() {
   const box = $("wed-forms");
   const list = SITE.prices.filter((p) => /mariage/i.test(p.name));
   if (!list.length) return; // on garde le texte de la page
+  $("h-form").innerHTML = ["", "La <em>formule</em>", "Deux <em>formules</em>", "Trois <em>formules</em>", "Quatre <em>formules</em>"][list.length] || "Les <em>formules</em>";
   const inc = box.querySelector(".form-inc");
   box.querySelectorAll(".form-c").forEach((el) => el.remove());
   list.forEach((p) => {
@@ -88,7 +90,7 @@ function drawForms() {
 function drawDelay() {
   const d = (SITE.legal && (SITE.legal.delayWed || SITE.legal.delay)) || "";
   if (!d) return;
-  document.querySelectorAll("[data-delay]").forEach((el) => { el.textContent = d; });
+  document.querySelectorAll("[data-delay]").forEach((el) => { el.textContent = lowFirst(d); });
   document.querySelectorAll("[data-delay-cap]").forEach((el) => { el.textContent = d.charAt(0).toUpperCase() + d.slice(1); });
 }
 

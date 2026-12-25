@@ -12,7 +12,7 @@ const cfg = fs.readFileSync(path.join(ROOT, "assets/js/config.js"), "utf8");
 const URL_ = ((cfg.match(/\burl\s*:\s*"([^"]*)"/) || [])[1] || "").trim().replace(/\/(rest|auth|storage|functions)\/v1\/?$/i, "").replace(/\/+$/, "");
 
 if (!URL_ || !KEY) {
-  console.log("::notice::Sauvegarde non faite : config.js vide ou secret SUPABASE_SERVICE_ROLE_KEY absent (guide, « Sauvegarde automatique »).");
+  console.log("::warning::Sauvegarde non faite : config.js vide ou secret SUPABASE_SERVICE_ROLE_KEY absent (guide, « Sauvegarde automatique »).");
   process.exit(0);
 }
 // Nouvelles clés « sb_secret_… » : en-tête apikey seul ; anciennes clés JWT : apikey + Authorization
@@ -29,7 +29,7 @@ async function all(table) {
     if (rows.length < 1000) return out;
   }
 }
-const TABLES = ["site_settings", "site_history", "galleries", "photos", "selections", "reviews", "booking_requests", "portfolio", "bookings", "photo_favs", "trash", "quotes", "admins"];
+const TABLES = ["site_settings", "site_history", "galleries", "photos", "selections", "reviews", "booking_requests", "portfolio", "bookings", "photo_favs", "trash", "quotes", "quote_counters", "admins"];
 const data = { app: "lau.rie", format: 1, created_at: new Date().toISOString(), tables: {} };
 for (const t of TABLES) {
   const rows = await all(t);

@@ -32,7 +32,7 @@ Front 100 % statique (HTML, CSS, JavaScript sans framework ni build), hébergé 
 | `assets/js/site.js` · `mariage.js` · `gallery.js` · `admin.js` · `devis.js` | Une page chacun |
 | `assets/js/vt.js` · `assets/css/vt.css` | Transition fluide entre l'accueil et les pages de séance (pages publiques seulement) |
 | `assets/css/lau.css` | Styles, dont la version imprimable (polices Cormorant Garamond et Jost hébergées dans `assets/fonts`, licence OFL) ; `devis.css` pour le devis |
-| `assets/vendor/` | supabase-js 2.45.4, JSZip 3.10.1, qrcode-generator 1.4.4 (aucun CDN) |
+| `assets/vendor/` | supabase-js 2.45.4, JSZip 3.10.1, qrcode-generator 1.4.4, script Umami (aucun CDN) |
 | `assets/img/demo/` | Photos d'exemple (Unsplash), affichées tant que la photographe n'a pas choisi les siennes ; l'écran « À faire » le signale |
 | `supabase/migrations/` | Schéma, à exécuter dans l'ordre |
 | `supabase/functions/gallery` | Seule porte d'entrée des visiteurs : ouverture d'une galerie, sélection, cœurs anonymes, photo masquée, avis, contact |
@@ -40,7 +40,7 @@ Front 100 % statique (HTML, CSS, JavaScript sans framework ni build), hébergé 
 | `supabase/functions/mot-de-passe` | E-mail « mot de passe oublié » de l'espace photographe, envoyé par Resend depuis l'adresse du site (réponse identique que le compte existe ou non, limites anti-abus) |
 | `supabase/functions/reminders` | Rappels avant fermeture, appelée chaque jour par `pg_cron` + `pg_net` |
 | `assets/js/story.js` | Balisage et adresses d'une séance, partagés par le site et par `tools/pages-seo.mjs` |
-| `tools/pages-seo.mjs` | Prépare la publication : copie du site, accueil pré-rempli (titre, description, fiche entreprise JSON-LD, photo d'aperçu choisie), une page HTML par séance, `sitemap.xml`, `llms.txt` (résumé pour les assistants IA) |
+| `tools/pages-seo.mjs` | Prépare la publication : copie du site, accueil pré-rempli (titre, description, fiche entreprise JSON-LD, photo d'aperçu choisie), une page HTML par séance, copie des photos du site dans `photos/` (indexables par Google Images), `sitemap.xml`, `llms.txt` (résumé pour les assistants IA) |
 | `tools/bundle.mjs` | À la publication, regroupe les modules des pages publiques (accueil, séances, Mariage) en un seul fichier (`site.b.js`, `mariage.b.js`) ; le code source ne change pas |
 | `.github/workflows/site.yml` | Publication GitHub Pages : à chaque push sur `main`, chaque nuit et à la demande (pause de 20 s avant la mise en ligne, contre un échec ponctuel de GitHub) |
 | `.github/workflows/sauvegarde.yml` + `tools/sauvegarde.mjs` | Sauvegarde mensuelle de la base, chiffrée (AES-256, phrase secrète), conservée 90 jours en artefact ; **ne fait rien sans les secrets** `SUPABASE_SERVICE_ROLE_KEY` et `BACKUP_PASSPHRASE` (Settings → Secrets and variables → Actions) |
@@ -59,11 +59,11 @@ Sans configuration Supabase, le site tourne en **mode démonstration** : contenu
 
 - **RLS partout.** Le public ne lit que le contenu du site, le portfolio et les avis publiés. Tout le reste est réservé aux administratrices (`is_admin()`), ou passe par une Edge Function qui utilise la clé `service_role` côté serveur.
 - **Accès par code** : `gallery_by_code()` (exécutable par `service_role` seulement) renvoie la galerie, le rôle (clients ou invités) et l'état (brouillon, fermée). Codes uniques sur toutes les galeries (déclencheur), 8 caractères minimum ; ceux créés par l'admin ont 30 bits d'aléa (`LT-7K4QX2`).
-- **Anti force brute** : 10 codes faux par IP en 15 minutes → 429, plus un plafond global de 200 échecs (attaque répartie). Formulaire de contact : 5 messages par IP et 40 au total par heure, avec champ piège. L'IP vient de `cf-connecting-ip` (posé par le proxy), jamais du début de `X-Forwarded-For` que le visiteur peut inventer. Les IP sont purgées après 24 h (`pg_cron`).
-- **En-têtes dans les pages** : Content-Security-Policy (scripts du site uniquement, connexions vers le site et le projet Supabase ; sur les pages publiques s'y ajoutent `cloud.umami.is` pour le script et `gateway.umami.is` pour l'envoi des visites), `referrer` (aucun sur la galerie et l'admin), et refus d'affichage dans un cadre (clickjacking) pour la galerie et l'admin.
+- **Anti force brute** : 10 codes faux par IP en 15 minutes → 429, comptés dans la base en une seule opération (des essais simultanés ne passent pas au travers) ; au-delà de 200 échecs au total (attaque répartie), seuls les codes trop courts sont refusés. Formulaire de contact : 5 messages par IP et 40 au total par heure, avec champ piège. L'IP vient de `cf-connecting-ip` (posé par le proxy), jamais du début de `X-Forwarded-For` que le visiteur peut inventer. Les IP sont purgées après 24 h (`pg_cron`).
+- **En-têtes dans les pages** : Content-Security-Policy (scripts du site uniquement, connexions vers le site et le projet Supabase ; sur les pages publiques s'y ajoute `gateway.umami.is` pour l'envoi des visites ; le script Umami est servi par le site), `referrer` (aucun sur la galerie et l'admin), et refus d'affichage dans un cadre (clickjacking) pour la galerie et l'admin.
 - **Pages publiques légères** : l'accueil et la galerie lisent le contenu public par l'API REST, sans charger supabase-js ; la bibliothèque QR n'est chargée qu'au moment du partage.
 - **Rôles appliqués côté serveur** : les invités ne reçoivent jamais les photos masquées ni le lien HD (sauf si autorisé), et ne peuvent ni envoyer de sélection, ni masquer, ni écrire d'avis.
-- Les aperçus privés ne circulent que par URL signées (3 h). Un avis « privé » ne peut pas être publié (contrainte en base).
+- Les aperçus privés ne circulent que par URL signées (12 h). Un avis « privé » ne peut pas être publié (contrainte en base).
 - `reminders` exige l'en-tête `x-cron-secret` (comparaison à temps constant).
 - Envoi du lien d'une galerie : le destinataire est lu en base (`client_email`), jamais pris dans la requête ; galerie en ligne obligatoire.
 - Cœurs : écrits seulement par la fonction `gallery` après vérification du code ; un invité ne peut pas aimer une photo masquée ; aucune lecture publique.
@@ -72,7 +72,7 @@ Sans configuration Supabase, le site tourne en **mode démonstration** : contenu
 
 ```sh
 supabase link --project-ref <ref>
-supabase db push                                   # les dix migrations
+supabase db push                                   # les treize migrations (la 13e, « reglages_prives », après la mise en ligne du site)
 supabase functions deploy gallery --no-verify-jwt
 supabase functions deploy admin-users --no-verify-jwt
 supabase functions deploy mot-de-passe --no-verify-jwt

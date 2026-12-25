@@ -305,7 +305,8 @@ a:hover .ph img { transform: scale(1.03); }
   .st-head { grid-template-columns: 1fr; }
   .st-grid { grid-template-columns: 1fr 1fr; }
   .st-grid figure, .st-grid figure:nth-child(n) { grid-column: 1 / -1; margin-top: 0; }
-  .st-grid figure:nth-child(4n+3), .st-grid figure:nth-child(4n+4) { grid-column: span 1; }
+  .st-grid figure:nth-child(4n+3), .st-grid figure:nth-child(4n+4), .st-grid figure:nth-child(4n+4):last-child { grid-column: span 1; }
+  .st-grid figure:nth-child(4n+2):last-child { grid-column: 1 / -1; } /* sinon la place prévue pour l'ordinateur (12 colonnes) écrase toute la grille */
   .st-grid figure:nth-child(1) .ph { aspect-ratio: 4 / 3; }
   .st-end { grid-template-columns: 1fr; }
 }
@@ -562,6 +563,8 @@ textarea.a-in { padding: 10px 12px; min-height: 84px; resize: vertical; line-hei
 @media (max-width: 760px) { .a-kpi { grid-template-columns: 1fr 1fr; gap: 20px 16px; } }
 .a-team li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 15px; }
 .a-team li + li { border-top: 1px solid #E8E3D9; }
+.a-team li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) { #a-team li { flex-wrap: wrap; } }
 .a-team small { color: var(--muted); font-size: 14px; }
 @media (max-width: 900px) {
   .admin { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
@@ -656,8 +659,8 @@ textarea.a-in { padding: 10px 12px; min-height: 84px; resize: vertical; line-hei
 @media (max-width: 520px) { .g-grid { columns: 2; column-gap: 6px; } .tile { margin-bottom: 6px; } .tile .acts { right: 4px; bottom: 4px; gap: 4px; } .tile .acts [data-act=dl] { display: none; } }
 .g-empty { padding: 72px 0 160px; display: grid; gap: 12px; justify-items: start; }
 .g-empty .serif { font-size: 32px; }
-.favbar { position: fixed; z-index: 35; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); transform: translate(-50%, 160%); transition: transform 380ms var(--ease); display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 22px; border-radius: 999px; background: var(--ink); color: var(--paper); box-shadow: 0 18px 36px -16px rgba(0, 0, 0, 0.55); max-width: calc(100% - 32px); }
-.favbar.show { transform: translate(-50%, 0); }
+.favbar { position: fixed; z-index: 35; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); transform: translate(-50%, 160%); visibility: hidden; transition: transform 380ms var(--ease), visibility 0s 380ms; display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 22px; border-radius: 999px; background: var(--ink); color: var(--paper); box-shadow: 0 18px 36px -16px rgba(0, 0, 0, 0.55); max-width: calc(100% - 32px); }
+.favbar.show { transform: translate(-50%, 0); visibility: visible; transition: transform 380ms var(--ease); }
 .favbar span { white-space: nowrap; font-size: 16px; }
 .favbar .btn { background: var(--paper); color: var(--ink); border-color: var(--paper); min-height: 44px; padding: 0 18px; }
 .favbar .btn:hover { background: var(--sage); border-color: var(--sage); }
@@ -756,7 +759,7 @@ textarea.a-in { padding: 10px 12px; min-height: 84px; resize: vertical; line-hei
 /* ---------- Audit : lisibilité et confort ---------- */
 .skip { position: absolute; left: 12px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 99px; background: var(--ink); color: var(--paper); text-decoration: none; }
 .skip:focus { top: 12px; }
-#contenu:focus { outline: none; }
+#contenu:focus, #st-body:focus, #lg-title:focus { outline: none; }
 .works.few { grid-template-columns: repeat(var(--c, 3), minmax(0, 1fr)); }
 .works.few h2, .works.few .lead { grid-column: 1 / -1; grid-row: auto; padding-bottom: 0; align-self: start; }
 .works.few .work { grid-column: auto; grid-row: auto; margin-top: 0; }
@@ -790,6 +793,8 @@ textarea.a-in.a-short { min-height: 66px; }
 .a-dirty .btn:hover { background: #fff; }
 body.has-dirty .a-main { padding-bottom: 96px; }
 @media (min-width: 761px) { .a-req .a-acts { flex-wrap: nowrap; } }
+.a-req .a-nm { overflow-wrap: anywhere; } /* une adresse e-mail très longue élargissait la page sur téléphone */
+@media (min-width: 761px) and (max-width: 1180px) { .a-srow.a-req { grid-template-columns: 56px minmax(0, 1fr); } .a-srow.a-req .a-acts { grid-column: 2; justify-content: flex-start; flex-wrap: wrap; } } /* le message n'avait plus aucune largeur */
 @media (max-width: 760px) { .a-srow.a-stack .a-acts { grid-column: 1 / -1; } .a-dirty { left: 16px; right: 16px; justify-content: space-between; } }
 .a-srow > .a-th { align-self: start; }
 /* Photos les plus aimées */

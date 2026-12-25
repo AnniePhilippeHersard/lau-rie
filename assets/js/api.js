@@ -38,19 +38,24 @@ export function siteBase() {
 export const galleryLink = (code) => `${siteBase()}/galerie.html${code ? "#k=" + encodeURIComponent(code) : ""}`;
 
 // ---------------------------------------------------------------- contenu public
-// Textes (site_settings), bibliothèque de photos (portfolio) et avis publiés.
+// Textes (site_public), bibliothèque de photos (portfolio) et avis publiés.
+// À la publication, les photos sont copiées dans photos/ avec un nom parlant : LR_PHOTOS donne ce nom.
+// Une photo ajoutée depuis n'y est pas encore : elle vient de Supabase jusqu'à la publication suivante.
+const COPIES = globalThis.LR_PHOTOS || {};
+const pfUrl = (x, file) => (!file ? null : COPIES[x.storage_path] ? "photos/" + COPIES[x.storage_path] + "-" + file : publicUrl("portfolio", file));
 export async function loadPublic() {
   if (DEMO) return { content: null, portfolio: [], reviews: null };
   // Lecture directe de l'API REST (sans charger supabase-js, 110 Ko, sur les pages publiques).
   // Les règles RLS ne laissent passer que le contenu public.
   const [s, p, r] = await Promise.all([
-    rest("site_settings?select=content&id=eq.1"),
+    // Copie publique, sans les séances masquées (11e migration) ; sinon l'ancienne table
+    rest("site_public?select=content&id=eq.1").then((x) => (x.length ? x : Promise.reject())).catch(() => rest("site_settings?select=content&id=eq.1")),
     rest("portfolio?select=*&order=position.asc,created_at.desc"),
     rest("reviews?select=id,who,ctx,body,image_path&order=position.asc,created_at.desc"),
   ]);
   return {
     content: s[0]?.content ?? null,
-    portfolio: p.map((x) => ({ ...x, url: publicUrl("portfolio", x.storage_path), thumb: x.thumb_path ? publicUrl("portfolio", x.thumb_path) : null, mid: x.mid_path ? publicUrl("portfolio", x.mid_path) : null })),
+    portfolio: p.map((x) => ({ ...x, url: pfUrl(x, x.storage_path), thumb: pfUrl(x, x.thumb_path), mid: pfUrl(x, x.mid_path) })),
     reviews: r,
   };
 }
@@ -79,15 +84,16 @@ export async function callFn(name, payload) {
 }
 
 // ---------------------------------------------------------------- fonction « gallery »
+const NO_NET = "Connexion impossible. Vérifiez votre réseau et réessayez.";
 export async function callGallery(payload) {
   const res = await fetch(`${BASE}/functions/v1/gallery`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: SUPABASE.anonKey },
     body: JSON.stringify(payload),
-  });
+  }).catch(() => { throw new Error(NO_NET); }); // pas d'« err.status » : la demande n'est jamais arrivée
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || "Connexion impossible. Vérifiez votre réseau et réessayez.");
+    const err = new Error(data.error || NO_NET);
     err.status = res.status;
     throw err;
   }

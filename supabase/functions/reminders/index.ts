@@ -37,14 +37,17 @@ Deno.serve(async (req) => {
   const given = req.headers.get("x-cron-secret") ?? "";
   if (secret.length < 16 || !safeEqual(given, secret)) return json({ error: "Accès refusé" }, 401);
 
-  const { data: settings } = await supabase.from("site_settings").select("content").eq("id", 1).maybeSingle();
+  const { data: settings, error: setErr } = await supabase.from("site_settings").select("content").eq("id", 1).maybeSingle();
+  // Réglages illisibles : on ne fait rien (le ménage « jamais » serait ignoré, les modèles d'e-mails aussi)
+  if (setErr) return json({ error: "Réglages illisibles : " + setErr.message }, 500);
   const c = (settings?.content ?? {}) as Record<string, string>;
   // Ménage, même sans e-mails branchés : aperçus des galeries fermées depuis longtemps
   const archived = await purgeOld(c);
+  const emptied = await purgeTrash();
 
   const key = Deno.env.get("RESEND_API_KEY");
   const from = Deno.env.get("REMIND_FROM");
-  if (!key || !from) return json({ error: "RESEND_API_KEY et REMIND_FROM sont nécessaires", archived }, 503);
+  if (!key || !from) return json({ error: "RESEND_API_KEY et REMIND_FROM sont nécessaires", archived, emptied }, 503);
   const site = (Deno.env.get("SITE_URL") ?? "").replace(/\/$/, "");
   const subjTpl = c.mailSubj || DEFAULT_SUBJ;
   const bodyTpl = c.mailBody || DEFAULT_BODY;
@@ -61,8 +64,13 @@ Deno.serve(async (req) => {
   const failed: string[] = [];
   for (const g of rows ?? []) {
     const exp = new Date(g.expires_at);
-    const sendFrom = new Date(exp.getTime() - (g.remind_days ?? 30) * 864e5);
-    if (now < sendFrom) continue;
+    // Comparaison au jour près (heure de Paris) : l'e-mail part bien le jour affiché dans l'espace photographe
+    if (parisDay(now) < parisDay(new Date(exp.getTime() - (g.remind_days ?? 30) * 864e5))) continue;
+
+    // Réservé avant l'envoi : deux passages simultanés ne peuvent pas envoyer deux fois
+    const { data: mine, error: me } = await supabase.from("galleries").update({ reminded_at: now.toISOString() })
+      .eq("id", g.id).is("reminded_at", null).select("id");
+    if (me || !(mine ?? []).length) { if (me) failed.push(g.title); continue; }
 
     const date = exp.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" });
     const link = `${site}/galerie.html${g.owner_code ? "#k=" + encodeURIComponent(g.owner_code) : ""}`;
@@ -72,7 +80,8 @@ Deno.serve(async (req) => {
       .replace(/\{lien\}/g, link)
       .replace(/\{code\}/g, g.owner_code ?? "");
 
-    const res = await fetch("https://api.resend.com/emails", {
+    let res: Response | null = null;
+    try { res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -83,17 +92,19 @@ Deno.serve(async (req) => {
         html: `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.6;color:#1B1A17">${esc(fill(bodyTpl)).replace(/\n/g, "<br>")}</div>`,
         ...(c.mail && /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(c.mail) ? { reply_to: c.mail } : {}),
       }),
-    });
-    if (!res.ok) {
+    }); } catch (e) { console.error("rappel", g.id, e); }
+    if (!res?.ok) {
       failed.push(g.title);
-      console.error("rappel", g.id, res.status, await res.text().catch(() => ""));
+      if (res) console.error("rappel", g.id, res.status, await res.text().catch(() => ""));
+      await supabase.from("galleries").update({ reminded_at: null }).eq("id", g.id); // nouvel essai demain
       continue;
     }
-    await supabase.from("galleries").update({ reminded_at: now.toISOString() }).eq("id", g.id);
     sent++;
   }
-  return json({ ok: true, sent, failed, archived });
+  return json({ ok: true, sent, failed, archived, emptied });
 });
+
+const parisDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Europe/Paris" });
 
 // Galeries fermées depuis plus de « purgeMonths » mois (réglage de l'espace photographe,
 // 3 par défaut, 0 = jamais) : aperçus et miniatures supprimés, la fiche reste (archived_at).
@@ -108,10 +119,15 @@ async function purgeOld(c: Record<string, unknown>) {
   if (error) return 0; // 7e migration pas encore exécutée
   let n = 0;
   for (const g of gs ?? []) {
-    const { data: ph, error: pe } = await supabase.from("photos").select("preview_path, thumb_path").eq("gallery_id", g.id);
-    if (pe) continue;
-    const files = (ph ?? []).flatMap((p) => [p.preview_path, p.thumb_path]).filter(Boolean) as string[];
+    // Par pages : la base renvoie 1 000 lignes au plus
+    const files: string[] = [];
     let ok = true;
+    for (let i = 0; ; i += 1000) {
+      const { data: ph, error: pe } = await supabase.from("photos").select("preview_path, thumb_path").eq("gallery_id", g.id).order("id").range(i, i + 999);
+      if (pe) { ok = false; break; }
+      files.push(...(ph ?? []).flatMap((p) => [p.preview_path, p.thumb_path]).filter(Boolean) as string[]);
+      if ((ph ?? []).length < 1000) break;
+    }
     for (let i = 0; i < files.length && ok; i += 100) {
       const { error: re } = await supabase.storage.from("galleries").remove(files.slice(i, i + 100));
       if (re) { ok = false; console.error("ménage", g.id, re.message); }
@@ -119,6 +135,29 @@ async function purgeOld(c: Record<string, unknown>) {
     if (!ok) continue;
     await supabase.from("galleries").update({ archived_at: new Date().toISOString() }).eq("id", g.id);
     n++;
+  }
+  return n;
+}
+
+// Corbeille : vidée après 30 jours, même si personne n'ouvre l'espace photographe.
+// trash_files (12e migration) écarte tout fichier encore utilisé par une photo en ligne.
+async function purgeTrash() {
+  const limit = new Date(Date.now() - 30 * 864e5).toISOString();
+  const { data: rows, error } = await supabase.from("trash").select("id").lt("deleted_at", limit).order("deleted_at").limit(300);
+  if (error) return 0;
+  let n = 0;
+  for (const t of rows ?? []) {
+    const { data, error: fe } = await supabase.rpc("trash_files", { p_id: t.id });
+    if (fe) { console.error("corbeille", t.id, fe.message); continue; }
+    const files = (data ?? []) as string[];
+    let ok = true;
+    for (let i = 0; i < files.length && ok; i += 100) {
+      const { error: re } = await supabase.storage.from("galleries").remove(files.slice(i, i + 100));
+      if (re) { ok = false; console.error("corbeille", t.id, re.message); }
+    }
+    if (!ok) continue; // la ligne reste : nouvel essai demain
+    const { error: de } = await supabase.from("trash").delete().eq("id", t.id);
+    if (!de) n++;
   }
   return n;
 }

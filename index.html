@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules' https://cloud.umami.is; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; font-src 'self'; connect-src 'self' https://*.supabase.co https://gateway.umami.is; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; font-src 'self'; connect-src 'self' https://*.supabase.co https://gateway.umami.is; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; worker-src 'self' blob:">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Photographe mariage et famille Saumur, Angers, Nantes</title>
 <meta name="description" content="Photographe de mariage et de famille entre Saumur, Angers et Nantes : reportage en lumière naturelle et galerie privée en ligne, en Anjou et Loire-Atlantique.">
@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/vt.css">
 <script src="assets/js/vt.js"></script>
 <!-- Mesure d'audience Umami : sans cookie, pages publiques seulement (pas les galeries ni l'espace photographe) -->
-<script defer src="https://cloud.umami.is/script.js" data-website-id="638b686a-8f68-432d-b139-552d16e60297" data-domains="lau-rie.fr" data-exclude-search="true" data-do-not-track="true"></script>
+<script defer src="assets/vendor/umami.js" data-website-id="638b686a-8f68-432d-b139-552d16e60297" data-domains="lau-rie.fr" data-exclude-search="true" data-do-not-track="true"></script>
 <script type="speculationrules">
 {
   "prerender": [{
@@ -87,7 +87,7 @@
     <ol class="steps" id="steps">
       <li class="step rv"><h3>On fait connaissance</h3><span class="when">Dès votre message</span><p>Un appel ou un café pour parler de vous, du lieu et de vos envies. Je vous envoie ensuite un devis clair.</p></li>
       <li class="step rv" style="--d:90ms"><h3>La séance</h3><span class="when">Le jour J</span><p>Je me fais discrète et je guide juste ce qu'il faut. Vous vivez le moment, je m'occupe du reste.</p></li>
-      <li class="step rv" style="--d:180ms"><h3>Votre galerie</h3><span class="when">Trois à quatre semaines plus tard</span><p>Vos photos arrivent dans une galerie privée. Vous choisissez vos favorites et partagez le lien avec vos proches.</p></li>
+      <li class="step rv" style="--d:180ms"><h3>Votre galerie</h3><span class="when"><span data-delay-cap>Trois à quatre semaines</span> plus tard</span><p>Vos photos arrivent dans une galerie privée. Vous choisissez vos favorites et partagez le lien avec vos proches.</p></li>
       <li class="step rv" style="--d:270ms"><h3>Vos photos, à vous</h3><span class="when">Pendant un an</span><p>Vous les téléchargez en haute définition quand vous voulez. Je vous préviens avant la fermeture de la galerie.</p></li>
     </ol>
   </section>
@@ -155,9 +155,9 @@
       <div class="about-photo rv"><div class="ph"><img data-slot="about" alt="" loading="lazy"></div><p class="who" hidden>Laurie, derrière l'objectif</p></div>
       <div class="about-side rv" style="--d:120ms"><p class="note">Je travaille seule et je prends peu de séances par an, pour soigner chaque histoire et chaque galerie.</p>
       <dl class="facts">
-        <div><dt>Où</dt><dd>De Saumur à Nantes, en Anjou, en Loire-Atlantique et dans tout le Pays de la Loire</dd></div>
+        <div><dt>Où</dt><dd>De Saumur à Nantes, en Anjou, en Loire-Atlantique et dans tous les Pays de la Loire</dd></div>
         <div><dt>Séances</dt><dd>Mariages, familles, portraits</dd></div>
-        <div><dt>Livraison</dt><dd>Trois à quatre semaines</dd></div>
+        <div><dt>Livraison</dt><dd data-delay-all>Trois à quatre semaines</dd></div>
         <div><dt>Galerie en ligne</dt><dd>Un an</dd></div>
       </dl></div>
     </div>
@@ -204,7 +204,7 @@
 
 </div>
 
-<div class="drawer" id="drawer" aria-hidden="true">
+<div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Menu" aria-hidden="true">
   <div style="display:flex;justify-content:space-between;align-items:center;min-height:54px"><span class="mark" role="img" aria-label="lau.rie"><svg class="logo" viewBox="0 0 3060 798" aria-hidden="true" focusable="false"><use href="#lr-logo"/></svg></span><button class="icon-btn" type="button" id="menu-close" aria-label="Fermer le menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <ul><li><a href="#seances">Séances</a></li><li><a href="mariage.html">Mariage</a></li><li><a href="#deroule">Déroulé</a></li><li><a href="#tarifs">Tarifs</a></li><li><a href="#apropos">À propos</a></li><li><a href="#contact">Contact</a></li></ul>
   <a class="btn" href="galerie.html" style="align-self:start">Espace client</a>

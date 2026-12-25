@@ -1,4 +1,4 @@
+# galerie.html et admin.html portent la balise « noindex » : Google doit pouvoir les lire pour la voir
 User-agent: *
-Disallow: /galerie.html
-Disallow: /admin.html
+Allow: /
 Sitemap: https://lau-rie.fr/sitemap.xml

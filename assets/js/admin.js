@@ -2,7 +2,7 @@
 import {
   $, esc, euro, toast, copy, fdate, daysTo, addDays, ymd, makeImg, mergeSite, slotRef, SLOT_DEF, SLOT_LABELS,
   LEGAL_REQ, usesDemoPhotos, fillTpl, qrSvg, qrPaint, logoImage, initSheets, openSheet, closeSheets, initTypo,
-  saveBlob, EMAIL, DEMO_DIMS, onQuote,
+  saveBlob, EMAIL, DEMO_DIMS, onQuote, priceText, closeSheet, sheetTouched, sheetOpen,
 } from "./core.js";
 import { DEMO, getClient, publicUrl, galleryLink, siteBase, libraryOf, callFn } from "./api.js";
 
@@ -21,18 +21,56 @@ let tab = "accueil", openId = null;
 let GAL = [], SEL = {}, REVS = [], REQS = [], PORT = [], SITE = mergeSite(null), img = makeImg({});
 const COVERS = {};
 const GCOLS = "id, slug, title, kind, client_name, client_email, event_date, allow_download, allow_selection, selection_limit, status, expires_at, cover_photo_id, delivery_url, delivery_expires_at, owner_code, guest_code, guest_hd, notify, remind, remind_days, reminded_at, visits, treated_at, created_at";
-const ST = { draft: "Brouillon", live: "En ligne", sel: "Sélection reçue", done: "Livrée" };
+const ST = { draft: "Brouillon", live: "En ligne", sel: "Sélection reçue", done: "Livrée", closed: "Fermée", arch: "Archivée" };
 const REQ_ST = { new: "Nouvelle", contacted: "Répondu", booked: "Réservée", declined: "Sans suite" };
 const HEART = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><path d="M12 20s-7-4.4-8.6-8.8C2.3 8 4.2 5 7.4 5c1.9 0 3.3 1 4.6 2.8C13.3 6 14.7 5 16.6 5c3.2 0 5.1 3 4 6.2C19 15.6 12 20 12 20z"/></svg>';
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
 const noteA = (id, txt) => { const n = $(id); if (n) n.textContent = txt; };
-const errMsg = (e) => (e && e.message ? e.message : String(e));
+// Pannes les plus courantes, dites en français et avec quoi faire
+const rawMsg = (e) => (e && e.message ? e.message : String(e));
+const NET_ERR = /failed to fetch|load failed|networkerror|network request failed|fetch failed|failed to send a request/i;
+function errMsg(e) {
+  const m = rawMsg(e);
+  if (NET_ERR.test(m)) return "Connexion impossible : vérifiez internet, puis réessayez.";
+  if (/jwt|refresh token|session (missing|expired|not found)/i.test(m)) return "Votre session a expiré : reconnectez-vous.";
+  if (/row-level security|permission denied|^forbidden$/i.test(m)) return "Accès refusé : reconnectez-vous.";
+  if (/could not find the (function|table)|schema cache/i.test(m)) return "La base n'est pas à jour : ouvrez « Santé du site ».";
+  if (/should be different from the old password/i.test(m)) return "Choisissez un mot de passe différent de l'ancien.";
+  if (/weak|pwned|leaked|easy to guess/i.test(m)) return "Ce mot de passe est trop courant : choisissez-en un autre, plus long.";
+  if (/rate limit|too many requests/i.test(m)) return "Trop d'essais : patientez quelques minutes.";
+  return m;
+}
+// Table qui n'existe pas encore (migration pas passée), à ne pas confondre avec une panne passagère
+const noTable = (e) => !!e && (/^(42P01|PGRST205)$/.test(e.code || "") || /relation .* does not exist|could not find the table/i.test(rawMsg(e)));
+const plur = (n, one, many) => n + " " + (n > 1 ? many : one);
+const nPhotos = (n) => plur(n, "photo", "photos");
+// Refus d'enregistrer : message près du bouton ET en bas de l'écran, et le champ en cause est ramené à l'écran
+function refuse(noteId, msg, field) {
+  noteA(noteId, msg); toast(msg, 6000);
+  const f = field && $(field); if (!f) return;
+  const d = f.closest("details"); if (d) d.open = true;
+  f.scrollIntoView({ block: "center" }); f.focus({ preventScroll: true });
+}
+// Message d'information visible même quand la page a défilé
+const tell = (noteId, msg) => { noteA(noteId, msg); toast(msg, 5000); };
+const copyT = (text, noteId, ok) => copy(text, $(noteId), ok, (done) => toast(done ? ok : "Copie automatique impossible : le texte est affiché en haut de la page.", 5000));
+// Un seul envoi à la fois : un double clic ne crée pas deux fiches
+const once = (fn) => { let busy = false; return async (e) => { e.preventDefault(); if (busy) return; busy = true; try { await fn(e); } catch (err) { toast(errMsg(err), 6000); } finally { busy = false; } }; };
+// Montant tapé librement : « 1 200 », « 180,50 € », « 30 % » (null si ce n'est pas un nombre)
+function num(v) {
+  const t = String(v ?? "").replace(/[\s\u00a0\u202f€%]/g, "");
+  if (!t) return 0;
+  const u = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(",", ".");
+  return /^\d+(\.\d+)?$/.test(u) ? Math.round(Number(u) * 100) / 100 : null;
+}
+const numTxt = (n) => String(n ?? "").replace(".", ",");
 
 // =================================================================== connexion
 function showLogin(msg) {
   $("a-login").hidden = false;
   $("a-app").hidden = true;
   $("a-login-err").textContent = msg || "";
+  $("a-pass").value = ""; LOADED = false; // appareil partagé : le mot de passe ne reste pas dans la page
   const d = img(slotRef(SITE, "login"));
   const im = document.querySelector("#a-login img[data-slot]");
   if (d && im) im.src = d.src;
@@ -70,7 +108,7 @@ $("a-login-form").addEventListener("submit", async (e) => {
   if (!p) { $("a-login-err").textContent = "Entrez votre mot de passe."; return; }
   $("a-login-err").textContent = "Connexion…";
   const { data, error } = await sb.auth.signInWithPassword({ email: m, password: p });
-  if (error) { $("a-login-err").textContent = "E-mail ou mot de passe incorrect."; return; }
+  if (error) { $("a-login-err").textContent = NET_ERR.test(rawMsg(error)) || /rate limit|too many/i.test(rawMsg(error)) ? errMsg(error) : "E-mail ou mot de passe incorrect."; return; }
   await enter(data.user);
 });
 $("a-forgot").onclick = async () => {
@@ -89,14 +127,15 @@ $("np-form").addEventListener("submit", async (e) => {
   const p = $("np-1").value;
   if (p.length < 12) { $("np-err").textContent = "12 caractères minimum."; return; }
   const { error } = await sb.auth.updateUser({ password: p });
-  if (error) { $("np-err").textContent = error.message; return; }
+  if (error) { $("np-err").textContent = errMsg(error); return; }
   closeSheets(); toast("Mot de passe enregistré.");
 });
 
 async function enter(u) {
   user = u;
   const { data: ok, error } = await sb.rpc("is_admin");
-  if (error || !ok) { await sb.auth.signOut(); showLogin("Ce compte n'a pas accès à l'espace photographe."); return; }
+  if (error) { showLogin(errMsg(error)); return; }
+  if (!ok) { await sb.auth.signOut(); showLogin("Ce compte n'a pas accès à l'espace photographe."); return; }
   $("a-login").hidden = true;
   $("a-app").hidden = false;
   $("a-who").textContent = u.email || "";
@@ -104,9 +143,20 @@ async function enter(u) {
   tab = "accueil"; openId = null;
   // Les visites de l'équipe ne faussent pas les statistiques : appareil exclu d'Umami, sauf choix contraire
   try { if (localStorage.getItem("lr-stats-me") !== "count") localStorage.setItem("umami.disabled", "1"); } catch { /* stockage bloqué */ }
+  await start();
+}
+// Rien ne s'affiche (et rien ne peut être enregistré) tant que tout n'est pas chargé
+let LOADED = false;
+async function start() {
+  LOADED = false;
   $("a-main").innerHTML = '<p class="a-meta">Chargement…</p>';
-  try { await loadAll(); } catch (e) { toast("Chargement incomplet : " + errMsg(e), 6000); }
+  try { await loadAll(); LOADED = true; } catch (e) {
+    console.error(e);
+    $("a-main").innerHTML = '<div class="a-empty"><b>Chargement impossible</b><span class="a-meta">' + esc(errMsg(e)) + ' Rien n\'est perdu : vos données sont toujours en ligne.</span><div><button class="btn sm" type="button" data-a="reload">Réessayer</button></div></div>';
+    return;
+  }
   draw();
+  cleanShare().catch(() => {});
 }
 
 // =================================================================== données
@@ -114,23 +164,81 @@ async function loadAll() {
   await Promise.all([loadSite(), loadGalleries(), loadSelections(), loadReviews(), loadRequests(), loadBookings(), loadTrash(), loadStorage()]);
   purgeTrash().catch(() => {});
 }
+// Lit toutes les lignes, par tranches (la base n'en renvoie jamais plus de 1 000 à la fois)
+async function allRows(query) {
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await query().range(i, i + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+// SITE : ce qui est à l'écran (peut contenir des modifications pas encore enregistrées)
+// SITE_SAVED : ce qui est vraiment en ligne ; SITE_AT : date de cette version
+let SITE_SAVED = null, SITE_AT = null, savingSite = Promise.resolve();
+const SITE_FORM = ["t1", "t2", "lede", "kicker", "prices", "mail", "ig", "gWrite", "gRead", "seoTitle", "seoDesc", "city", "area"];
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+// Comparaison qui ne dépend pas de l'ordre des champs (la base les range à sa façon)
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((y) => [y, x[y]])) : x));
+async function readSite() {
+  const { data, error } = await sb.from("site_settings").select("content, updated_at").eq("id", 1).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("Les textes du site sont introuvables dans la base.");
+  return data;
+}
 async function loadSite() {
   const [s, p] = await Promise.all([
-    sb.from("site_settings").select("content").eq("id", 1).maybeSingle(),
+    readSite(),
     sb.from("portfolio").select("*").order("position").order("created_at", { ascending: false }),
   ]);
   if (p.error) throw p.error;
-  SITE = mergeSite(s.data?.content);
+  SITE = mergeSite(s.content); SITE_SAVED = clone(SITE); SITE_AT = s.updated_at ?? null;
   PORT = (p.data || []).map(withPfUrls);
   img = makeImg(libraryOf(PORT));
   $("a-name").firstChild.textContent = SITE.legal.owner || "Espace photographe";
 }
-async function saveSite(note) {
-  const content = JSON.parse(JSON.stringify(SITE));
-  const { error } = await sb.from("site_settings").update({ content, updated_at: new Date().toISOString(), updated_by: user.id }).eq("id", 1);
-  if (error) { toast("Enregistrement impossible : " + error.message, 6000); return false; }
-  if (note) toast(note);
-  return true;
+// Enregistre seulement les rubriques demandées : le reste du site garde sa version en ligne, même si un
+// autre champ de la page est en cours de modification ou si un autre appareil a enregistré entre-temps
+function saveSite(keys, note) {
+  if (!SITE_SAVED) { toast("Les textes du site ne sont pas chargés : rechargez la page avant d'enregistrer.", 8000); return Promise.resolve(false); }
+  const mine = clone(Object.fromEntries(keys.map((k) => [k, SITE[k]])));
+  const run = savingSite.then(async () => {
+    try { await pushSite(keys, mine); } catch (e) { toast("Enregistrement impossible. " + errMsg(e), 7000); return false; }
+    if (HIST) await loadHistory();
+    if (note) toast(note);
+    return true;
+  });
+  savingSite = run;
+  return run;
+}
+async function pushSite(keys, mine) {
+  for (let k = 0; k < 3; k++) {
+    const base = SITE_SAVED, content = clone(base);
+    keys.forEach((x) => { if (mine[x] === undefined) delete content[x]; else content[x] = mine[x]; });
+    let q = sb.from("site_settings").update({ content, updated_at: new Date().toISOString(), updated_by: user.id }).eq("id", 1);
+    if (SITE_AT) q = q.eq("updated_at", SITE_AT);
+    const { data, error } = await q.select("updated_at");
+    if (error) throw error;
+    if (data && data.length) { SITE_SAVED = content; SITE_AT = data[0].updated_at ?? null; return; }
+    // Aucune ligne modifiée : le site a été enregistré ailleurs entre-temps
+    const now = await readSite(), fresh = mergeSite(now.content);
+    if (keys.some((x) => canon(fresh[x]) !== canon(base[x]) && canon(fresh[x]) !== canon(mine[x]))) {
+      throw new Error("Cette partie du site vient d'être modifiée sur un autre appareil. Copiez ce que vous avez écrit, puis rechargez la page.");
+    }
+    // Rien en commun avec mes modifications : je pars de la version la plus récente
+    Object.keys(fresh).forEach((x) => { if (!keys.includes(x) && canon(SITE[x]) === canon(base[x])) SITE[x] = clone(fresh[x]); });
+    SITE_SAVED = fresh; SITE_AT = now.updated_at ?? null;
+  }
+  throw new Error("Le site est en cours de modification ailleurs. Réessayez dans un instant.");
+}
+// Change une rubrique et l'enregistre ; en cas d'échec, l'écran revient à ce qui est vraiment en ligne
+async function applySite(keys, change, note) {
+  const before = clone(Object.fromEntries(keys.map((k) => [k, SITE[k]])));
+  change();
+  if (await saveSite(keys, note)) return true;
+  keys.forEach((k) => { if (before[k] === undefined) delete SITE[k]; else SITE[k] = before[k]; });
+  return false;
 }
 async function loadGalleries() {
   const { data, error } = await sb.from("galleries")
@@ -166,20 +274,33 @@ async function loadReviews() {
   if (error) throw error;
   REVS = data;
 }
+// Nouvelles demandes et sélections arrivées pendant que la page était ouverte
+let newsAt = 0;
+async function refreshNews() { newsAt = Date.now(); await Promise.all([loadRequests(), loadSelections()]); }
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || !LOADED || $("a-app").hidden || Date.now() - newsAt < 60000) return;
+  try { await refreshNews(); } catch { return; }
+  const busy = DIRTY.size || sheetOpen() || $("a-main").contains(document.activeElement);
+  if (!busy && (tab === "accueil" || tab === "demandes")) redraw(); else navSync();
+});
 async function loadRequests() {
   const { data, error } = await sb.from("booking_requests").select("*").order("created_at", { ascending: false });
   if (error) throw error;
   REQS = data;
 }
 const galById = (id) => GAL.find((g) => g.id === id);
+const isClosed = (g) => !!(g.expires_at && new Date(g.expires_at) < new Date());
+const isOnline = (g) => g.status === "published" && !g.archived_at && !isClosed(g);
 function gStatus(g) {
   if (g.status !== "published") return "draft";
   const s = SEL[g.id];
   if (s && (!g.treated_at || s.created_at > g.treated_at)) return "sel";
   if (g.treated_at && g.delivery_url) return "done";
+  if (g.archived_at) return "arch";
+  if (isClosed(g)) return "closed";
   return "live";
 }
-const pill = (s) => '<span class="pill ' + s + '">' + ST[s] + "</span>";
+const pill = (s) => '<span class="pill ' + (s === "closed" || s === "arch" ? "draft" : s) + '">' + ST[s] + "</span>";
 const thumbUrl = (u) => '<span class="a-th">' + (u ? '<img alt="" src="' + esc(u) + '">' : "") + "</span>";
 // Pictogrammes des lignes sans photo (À faire, demandes, avis)
 const ICO = {
@@ -211,7 +332,7 @@ function initials(name) {
   return (w.filter((x) => x.length > 1 || w.length === 1).map((x) => x[0]).join("").slice(0, 3)) || "LR";
 }
 const newCode = (name) => initials(name) + "-" + rnd(6);
-const newGuestCode = (name) => initials(name) + "-INV-" + rnd(4);
+const newGuestCode = (name) => initials(name) + "-INV-" + rnd(6);
 const normCode = (c) => String(c || "").toUpperCase().replace(/\s+/g, "");
 const validCode = (c) => /^[A-Z0-9-]{8,40}$/.test(c);
 
@@ -243,7 +364,7 @@ function todos() {
     if (g.delivery_url && g.delivery_expires_at && daysTo(g.delivery_expires_at) < 0 && g.status === "published") out.push({ url: coverUrl(g), ico: "link", t: "Lien HD expiré : " + g.title, s: "Déposez à nouveau les photos sur SwissTransfer et collez le nouveau lien.", act: '<button class="btn ghost sm" type="button" data-a="open" data-id="' + g.id + '">Ouvrir</button>' });
   });
   GAL.forEach((g) => {
-    if (g.status !== "published") out.push({ url: coverUrl(g), ico: "draft", t: g.title + " : galerie pas encore en ligne", s: g.nphotos ? g.nphotos + " photos prêtes" : "Aucune photo pour l'instant", act: '<button class="btn ghost sm" type="button" data-a="open" data-id="' + g.id + '">Ouvrir</button>' });
+    if (g.status !== "published") out.push({ url: coverUrl(g), ico: "draft", t: g.title + " : galerie pas encore en ligne", s: g.nphotos ? plur(g.nphotos, "photo prête", "photos prêtes") : "Aucune photo pour l'instant", act: '<button class="btn ghost sm" type="button" data-a="open" data-id="' + g.id + '">Ouvrir</button>' });
   });
   if (AG) {
     const t = todayYmd(), in7 = addDays(t, 7), back30 = addDays(t, -30);
@@ -262,9 +383,9 @@ function todos() {
   return out;
 }
 function viewAccueil() {
-  const L = todos(), live = GAL.filter((g) => g.status === "published").length;
+  const L = todos(), live = GAL.filter(isOnline).length;
   const favT = GAL.reduce((s, g) => s + favN(g), 0), vis = GAL.reduce((s, g) => s + (g.visits || 0), 0);
-  return '<div class="a-top"><div><h1>À faire</h1><p class="a-sub">' + (L.length ? L.length + " point" + (L.length > 1 ? "s" : "") + " vous attendent." : "Tout est à jour.") + '</p></div><div class="a-acts"><button class="btn ghost sm" type="button" data-a="go" data-to="sante">Santé du site</button></div></div>' +
+  return '<div class="a-top"><div><h1>À faire</h1><p class="a-sub">' + (L.length ? plur(L.length, "point vous attend.", "points vous attendent.") : "Tout est à jour.") + '</p></div><div class="a-acts"><button class="btn ghost sm" type="button" data-a="go" data-to="sante">Santé du site</button></div></div>' +
     (L.length ? '<div class="a-tbl">' + L.map((x) =>
       '<div class="a-srow">' + (x.url ? thumbUrl(x.url) : icoTile(x.ico)) + '<div class="a-nm"><b>' + esc(x.t) + "</b><span>" + esc(x.s) + '</span></div><div class="a-acts">' + x.act + "</div></div>").join("") + "</div>"
       : '<div class="a-empty"><b>Rien à traiter</b><span class="a-meta">Les sélections reçues, les demandes, les avis et les galeries qui ferment apparaîtront ici.</span></div>') +
@@ -273,13 +394,13 @@ function viewAccueil() {
 
 // =================================================================== galeries
 function viewGaleries() {
-  const live = GAL.filter((g) => g.status === "published").length;
-  return '<div class="a-top"><div><h1>Galeries</h1><p class="a-sub">' + GAL.length + " galerie" + (GAL.length > 1 ? "s" : "") + ", " + live + " en ligne" + (selCount() ? ", " + selCount() + " sélection à traiter" : "") + '</p></div><div class="a-acts">' + (TRASH && TRASH.length ? '<button class="btn ghost sm" type="button" data-a="go" data-to="corbeille">Corbeille (' + TRASH.length + ")</button>" : "") + '<button class="btn sm" type="button" data-a="new">Nouvelle galerie</button></div></div>' +
+  const live = GAL.filter(isOnline).length;
+  return '<div class="a-top"><div><h1>Galeries</h1><p class="a-sub">' + GAL.length + " galerie" + (GAL.length > 1 ? "s" : "") + ", " + live + " en ligne" + (selCount() ? ", " + plur(selCount(), "sélection à traiter", "sélections à traiter") : "") + '</p></div><div class="a-acts">' + (TRASH && TRASH.length ? '<button class="btn ghost sm" type="button" data-a="go" data-to="corbeille">Corbeille (' + TRASH.length + ")</button>" : "") + '<button class="btn sm" type="button" data-a="new">Nouvelle galerie</button></div></div>' +
     (GAL.length ? '<div class="a-tbl"><div class="a-hr" aria-hidden="true"><span></span><span>Clients</span><span>Statut</span><span class="a-num">Photos</span><span class="a-num">Favorites</span><span>Code</span><span></span></div>' +
       GAL.map((g) => {
         const d = daysTo(g.expires_at);
         return '<button type="button" class="a-row" data-a="open" data-id="' + g.id + '">' + thumbUrl(coverUrl(g)) +
-          '<span class="a-nm"><b>' + esc(g.title) + "</b><span>" + esc([g.kind, g.event_date ? fdate(g.event_date) : ""].filter(Boolean).join(", ")) + (d !== null && d >= 0 && d <= 60 ? ", ferme dans " + d + " jours" : "") + "</span></span>" + pill(gStatus(g)) +
+          '<span class="a-nm"><b>' + esc(g.title) + "</b><span>" + esc([g.kind, g.event_date ? fdate(g.event_date) : ""].filter(Boolean).join(", ")) + (d !== null && d >= 0 && d <= 60 ? ", ferme dans " + plur(d, "jour", "jours") : "") + "</span></span>" + pill(gStatus(g)) +
           '<span class="a-num c-x">' + g.nphotos + '</span><span class="a-num c-x">' + favN(g) + '</span><span class="a-code c-x">' + esc(g.owner_code || "—") + '</span><span class="c-x">' + CHEV + "</span></button>";
       }).join("") + "</div>"
       : '<div class="a-empty"><b>Aucune galerie pour l\'instant</b><span class="a-meta">Après une séance, créez une galerie et importez les photos : vos clients les reçoivent avec un code.</span></div>');
@@ -289,27 +410,31 @@ let gPhotos = [], gUrls = {}, gShowAll = false;
 // filtre de la grille ("*" = toutes, "" = sans collection) et photos sélectionnées pour les ranger
 let gCol = {}, gFilter = "*", gPick = null, gPickLast = null, gPickTo = "";
 let gFavs = [];
+let gFor = null; // galerie à qui appartiennent les photos ci-dessus
+let gMissing = new Set(); // photos dont le fichier n'existe plus : un nouvel import les renvoie
 async function loadGalleryPhotos(g) {
-  const [{ data, error }, fv] = await Promise.all([
-    sb.from("photos").select("*").eq("gallery_id", g.id).order("position").order("created_at"),
+  gFor = null; gPhotos = []; gUrls = {}; gFavs = []; gMissing = new Set();
+  const [data, fv] = await Promise.all([
+    allRows(() => sb.from("photos").select("*").eq("gallery_id", g.id).order("position").order("created_at").order("id")),
     sb.rpc("fav_counts", { p_gallery: g.id }),
   ]);
-  if (error) throw error;
-  gFavs = fv.error ? [] : fv.data || []; // migration pas encore appliquée : on n'affiche rien
-  gPhotos = data;
-  gUrls = {};
-  if (g.archived_at) return; // aperçus supprimés : rien à afficher
-  const paths = data.map(gKey);
-  for (let i = 0; i < paths.length; i += 200) {
-    const { data: urls } = await sb.storage.from("galleries").createSignedUrls(paths.slice(i, i + 200), 3600);
-    (urls || []).forEach((u, k) => { gUrls[paths[i + k]] = u.signedUrl; });
+  const urls = {}, missing = new Set();
+  // Galerie archivée : aperçus supprimés, rien à afficher
+  for (let i = 0; !g.archived_at && i < data.length; i += 200) {
+    const lot = data.slice(i, i + 200);
+    const { data: u, error } = await sb.storage.from("galleries").createSignedUrls(lot.map(gKey), 3600);
+    if (error) continue; // vignettes absentes de l'écran seulement
+    (u || []).forEach((x, k) => { if (x.signedUrl) urls[gKey(lot[k])] = x.signedUrl; else missing.add(lot[k].id); });
   }
+  if (openId !== g.id) return; // on a déjà ouvert autre chose
+  gFor = g.id; gPhotos = data; gUrls = urls; gMissing = missing;
+  gFavs = fv.error ? [] : fv.data || []; // migration pas encore appliquée : on n'affiche rien
 }
 // QR code et carte : faits pour être partagés, ils utilisent le code des invités (celui des clients s'il n'y en a pas)
 const qrCode = (g) => g.guest_code || g.owner_code;
 function shareCard(g) {
   const u = coverUrl(g);
-  return '<div class="share-card" id="g-card">' + (u ? '<img alt="" src="' + esc(u) + '">' : '<img alt="" src="partage.jpg">') + "<div><b>" + esc(g.title) + " · lau.rie</b><span>" + (g.nphotos ? g.nphotos + " photos à découvrir. " : "") + "Ouvrez avec le code reçu de votre photographe.</span><small>" + esc(siteBase().replace(/^https?:\/\//, "")) + "</small></div></div>";
+  return '<div class="share-card" id="g-card">' + (u ? '<img alt="" src="' + esc(u) + '">' : '<img alt="" src="partage.jpg">') + "<div><b>" + esc(g.title) + " · lau.rie</b><span>" + (g.nphotos ? nPhotos(g.nphotos) + " à découvrir. " : "") + "Ouvrez avec le code reçu de votre photographe.</span><small>" + esc(siteBase().replace(/^https?:\/\//, "")) + "</small></div></div>";
 }
 const shownPhotos = () => gFilter === "*" ? gPhotos : gPhotos.filter((p) => (p.collection || "") === gFilter);
 const colNames = () => [...new Set(gPhotos.map((p) => p.collection).filter(Boolean))];
@@ -369,7 +494,7 @@ let moreOpen = false;
 function viewGallery(g) {
   const nf = favN(g), ri = remindInfo(g), dl = daysTo(g.expires_at), link = galleryLink(g.owner_code);
   return '<button type="button" class="a-back" data-a="back">← Galeries</button>' +
-    '<div class="a-top"><div><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1>' + esc(g.title) + "</h1>" + pill(gStatus(g)) + '</div><p class="a-sub">' + esc([g.kind, g.event_date ? fdate(g.event_date) : "", g.nphotos + " photos", (g.visits || 0) + " visites", g.link_sent_at ? "lien envoyé le " + fdate(g.link_sent_at) : ""].filter(Boolean).join(", ")) + (dl !== null && dl >= 0 && dl <= 60 ? ", ferme dans " + dl + " jours" : "") + "</p></div>" +
+    '<div class="a-top"><div><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1>' + esc(g.title) + "</h1>" + pill(gStatus(g)) + '</div><p class="a-sub">' + esc([g.kind, g.event_date ? fdate(g.event_date) : "", nPhotos(g.nphotos), plur(g.visits || 0, "visite", "visites"), g.link_sent_at ? "lien envoyé le " + fdate(g.link_sent_at) : ""].filter(Boolean).join(", ")) + (dl !== null && dl >= 0 && dl <= 60 ? ", ferme dans " + plur(dl, "jour", "jours") : "") + "</p></div>" +
     '<div class="a-acts">' + (g.owner_code ? '<a class="btn ghost sm" target="_blank" rel="noopener" href="' + esc(link) + '">Voir comme les clients</a>' : "") + '<button class="btn ghost sm" type="button" data-a="msg">Copier le message</button><button class="btn ghost sm" type="button" data-a="dupgal">Dupliquer</button><button class="btn sm" type="button" data-a="sendmail">Envoyer par e-mail</button></div></div>' +
     '<p class="a-note" id="a-note" aria-live="polite"></p>' + selPanel(g) +
     '<section class="a-set"><div class="a-lab"><h2>Séance</h2><p>Le nom affiché en haut de la galerie et dans les e-mails.</p></div><div class="a-panel">' +
@@ -421,7 +546,7 @@ function viewGallery(g) {
       (THUMB_COL && !g.archived_at && gPhotos.some((p) => !p.thumb_path) ? '<div class="a-light" id="g-thumbs-btn"><p class="a-meta">Cette galerie charge encore les grandes photos dans la grille. Créez des miniatures : elle s\'ouvrira plus vite chez vos clients et consommera environ 6 fois moins de données.</p><button class="btn sm" type="button" data-a="mkthumbs">Alléger la galerie</button></div>' : "") +
       '<p class="a-meta" id="g-thumbs" aria-live="polite"></p>' +
       '<div id="g-colbar">' + colsBar(g) + "</div>" +
-      '<p class="a-meta" id="g-count" aria-live="polite">' + g.nphotos + " photos" + (nf ? ", " + nf + " favorite" + (nf > 1 ? "s" : "") + " choisie" + (nf > 1 ? "s" : "") + " par les clients" : "") + "</p>" +
+      '<p class="a-meta" id="g-count" aria-live="polite">' + nPhotos(g.nphotos) + (gMissing.size && !g.archived_at ? ', <b class="a-warn">dont ' + gMissing.size + " sans aperçu</b> (réimportez le même dossier : elles reprennent leur place)" : "") + (nf ? ", " + nf + " favorite" + (nf > 1 ? "s" : "") + " choisie" + (nf > 1 ? "s" : "") + " par les clients" : "") + "</p>" +
       '<div id="g-photos">' + photoGrid(g) + "</div>" +
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Supprimer</h2><p>Supprime la galerie, ses aperçus et ses sélections. Les originaux sur votre ordinateur ne sont pas touchés.</p></div><div class="a-panel"><div><button class="btn ghost sm danger" type="button" data-a="delgal">Supprimer la galerie</button></div></div></section>';
@@ -508,7 +633,9 @@ async function drawVariant(bmp, maxSide, watermark, q = 0.82) {
 const safeName = (name) => name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.-]+/g, "_").slice(-120) || "photo.jpg";
 // Import depuis Lightroom : ordre des noms de fichiers, photos déjà présentes ignorées (on peut relancer
 // le même import après une coupure), 3 envois en parallèle, réessais automatiques si le réseau coupe
-let IMPORTING = 0;
+// JOB : import en cours. Quitter la page l'arrête vraiment (JOB.stop) : il n'écrit plus dans la galerie suivante.
+let IMPORTING = 0, JOB = null;
+const SENT = {}; // galerie archivée : photos déjà renvoyées, pour relancer sans tout refaire
 const natural = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function withRetry(fn, tries = 4) {
@@ -526,34 +653,50 @@ const isPhoto = (f) => /^image\/(jpeg|png|webp)$/.test(f.type) || /\.(jpe?g|png|
 function importNote(html) { const n = $("g-count"); if (n) n.innerHTML = html; }
 function minutes(ms) { const m = Math.round(ms / 60000); return m < 1 ? "moins d'une minute" : m === 1 ? "environ 1 minute" : "environ " + m + " minutes"; }
 async function uploadGalleryFiles(g, files) {
+  if (!g || gFor !== g.id) { toast("Les photos de cette galerie ne sont pas encore chargées. Réessayez dans un instant.", 5000); return; }
+  if (IMPORTING) { toast("Un import est déjà en cours : attendez qu'il se termine.", 5000); return; }
   const ok = files.filter(isPhoto), refused = files.length - ok.length;
   if (!ok.length) { importNote(files.length ? "Formats acceptés : JPEG, PNG, WebP. Exportez depuis Lightroom en JPEG." : "Aucune photo dans ce dossier."); return; }
   // Galerie archivée : une photo au même nom reprend sa place (sélection, notes et ordre gardés)
-  const archived = !!g.archived_at, byName = new Map(gPhotos.map((p) => [String(p.filename).toLowerCase(), p]));
+  const archived = !!g.archived_at, sent = archived ? (SENT[g.id] = SENT[g.id] || new Set()) : null;
   // « Remplacer les photos déjà présentes » : même nom de fichier = nouvel aperçu (pour ajouter ou retirer le ©),
   // la photo garde sa place, sa sélection, ses cœurs et ses notes
   const repl = !archived && !!($("g-repl") && $("g-repl").checked);
-  const have = archived || repl ? new Set() : new Set(byName.keys());
   // Collection de chaque photo : le nom saisi, sinon le sous-dossier d'où elle vient
   const typed = $("g-col").value.trim().slice(0, 60) || null, sub = typed ? null : subfolderCols(ok);
   const colOf = new Map(ok.map((f, i) => [f, typed || (sub && sub[i]) || null]));
   const pathOf = (f) => f.webkitRelativePath || f._path || f.name;
-  const todo = ok.filter((f) => !have.has(f.name.slice(0, 255).toLowerCase())).sort((a, b) => natural.compare(pathOf(a), pathOf(b)));
+  // Chaque fichier retrouve SA photo : même nom et même collection d'abord, même nom ensuite, chacune une seule fois
+  const nameKey = (n) => String(n).slice(0, 255).toLowerCase(), named = new Map(), oldOf = new Map(), used = new Set(), unsure = [];
+  gPhotos.forEach((p) => { const k = nameKey(p.filename); if (!named.has(k)) named.set(k, []); named.get(k).push(p); });
+  ok.forEach((f) => { const p = (named.get(nameKey(f.name)) || []).find((x) => !used.has(x.id) && (x.collection || null) === colOf.get(f)); if (p) { used.add(p.id); oldOf.set(f, p); } });
+  ok.forEach((f) => {
+    if (oldOf.has(f)) return;
+    const free = (named.get(nameKey(f.name)) || []).filter((x) => !used.has(x.id));
+    if (!free.length) return;
+    if (free.length > 1) unsure.push(f.name);
+    used.add(free[0].id); oldOf.set(f, free[0]);
+  });
+  const again = (f) => { const p = oldOf.get(f); return !p || repl || (archived ? !sent.has(p.id) : gMissing.has(p.id)); };
+  const todo = ok.filter(again).sort((a, b) => natural.compare(pathOf(a), pathOf(b)));
   const skipped = ok.length - todo.length;
   // Photos déjà présentes : elles ne sont pas renvoyées, mais rangées dans la collection demandée
   const regroup = new Map();
-  if (!archived && !repl) ok.forEach((f) => { const c = colOf.get(f), p = byName.get(f.name.slice(0, 255).toLowerCase()); if (c && p && p.collection !== c) { if (!regroup.has(c)) regroup.set(c, []); regroup.get(c).push(p.id); } });
-  let moved = 0;
-  for (const [c, ids] of regroup) { try { await setCollection(g, ids, c); moved += ids.length; } catch (e) { console.error(e); } }
-  const movedTxt = moved ? moved + " photo" + (moved > 1 ? "s" : "") + " déjà présente" + (moved > 1 ? "s" : "") + " rangée" + (moved > 1 ? "s" : "") + " dans " + [...regroup.keys()].map((c) => "« " + esc(c) + " »").join(", ") : "";
-  if (!todo.length) { if (moved) redrawPhotos(g); importNote(moved ? movedTxt + "." : "Ces " + ok.length + " photos sont déjà dans la galerie."); return; }
+  if (!archived && !repl) ok.forEach((f) => { const c = colOf.get(f), p = oldOf.get(f); if (c && p && !gMissing.has(p.id) && p.collection !== c) { if (!regroup.has(c)) regroup.set(c, []); regroup.get(c).push(p.id); } });
+  let moved = 0, notMoved = 0;
+  for (const [c, ids] of regroup) { try { await setCollection(g, ids, c); moved += ids.length; } catch (e) { notMoved += ids.length; console.error(e); } }
+  const movedTxt = (moved ? moved + " photo" + (moved > 1 ? "s" : "") + " déjà présente" + (moved > 1 ? "s" : "") + " rangée" + (moved > 1 ? "s" : "") + " dans " + [...regroup.keys()].map((c) => "« " + esc(c) + " »").join(", ") : "") +
+    (notMoved ? (moved ? ", " : "") + '<b class="a-warn">' + plur(notMoved, "photo n'a pas pu être rangée", "photos n'ont pas pu être rangées") + "</b>" : "");
+  if (!todo.length && !archived) { if (moved) redrawPhotos(g); importNote(movedTxt ? movedTxt + "." : ok.length > 1 ? "Ces " + ok.length + " photos sont déjà dans la galerie." : "Cette photo est déjà dans la galerie."); return; }
   const wm = $("g-wm").checked ? "© lau.rie" : null;
   let pos = gPhotos.reduce((m, p) => Math.max(m, (p.position ?? -1) + 1), 0);
-  const queue = todo.map((file) => { const old = archived || repl ? byName.get(file.name.slice(0, 255).toLowerCase()) || null : null; return { file, pos: old ? old.position : pos++, old }; });
-  let replaced = 0;
+  const queue = todo.map((file) => { const old = oldOf.get(file) || null; return { file, pos: old ? old.position : pos++, old }; });
+  let replaced = 0, resent = 0;
+  const job = JOB = { stop: false }, mine = () => !job.stop && gFor === g.id;
   const failed = [], t0 = Date.now();
   let done = 0;
   const show = () => {
+    if (!mine()) return;
     const left = todo.length - done, eta = done ? " · " + minutes(((Date.now() - t0) / done) * left) + " restantes" : "";
     importNote('<progress max="' + todo.length + '" value="' + done + '" style="width:100%;max-width:320px;display:block;margin-bottom:6px"></progress>Import : ' + done + " / " + todo.length + (left ? eta : "") + ". Gardez cette page ouverte.");
   };
@@ -575,12 +718,17 @@ async function uploadGalleryFiles(g, files) {
     if (old) {
       const upd = { preview_path: path, width: prev.width, height: prev.height, ...(row.thumb_path ? { thumb_path: tpath } : {}), ...(!archived && colOf.get(file) ? { collection: colOf.get(file) } : {}) };
       const prevFiles = photoFiles(old).filter((f) => f !== path && f !== tpath); // noté avant la mise à jour
-      await withRetry(async () => { const { error } = await sb.from("photos").update(upd).eq("id", pid); if (error) throw error; });
-      if (!archived) {
+      try { await withRetry(async () => { const { error } = await sb.from("photos").update(upd).eq("id", pid); if (error) throw error; }); }
+      catch (e) { if (!archived) await sb.storage.from("galleries").remove([path, tpath]); throw e; } // la photo garde son ancien aperçu
+      if (archived) sent.add(pid);
+      else {
         if (prevFiles.length) await sb.storage.from("galleries").remove(prevFiles); // l'ancien aperçu (avec ou sans ©) n'est plus utilisé
-        gUrls[gKey({ ...old, ...upd })] = URL.createObjectURL((upd.thumb_path ? th : prev).blob);
-        if (g.cover_photo_id === pid) { g.cover = { preview_path: path, thumb_path: upd.thumb_path }; COVERS[gKey(g.cover)] = gUrls[gKey({ ...old, ...upd })]; }
-        replaced++;
+        if (mine()) {
+          const u = URL.createObjectURL((upd.thumb_path ? th : prev).blob);
+          gUrls[gKey({ ...old, ...upd })] = u;
+          if (g.cover_photo_id === pid) { g.cover = { preview_path: path, thumb_path: upd.thumb_path }; COVERS[gKey(g.cover)] = u; }
+        }
+        if (gMissing.delete(pid)) resent++; else replaced++;
       }
       Object.assign(old, upd);
       return;
@@ -591,10 +739,12 @@ async function uploadGalleryFiles(g, files) {
       if (error && !/duplicate|unique/i.test(error.message)) throw error;
     };
     try { await withRetry(ins); } catch (e) { await sb.storage.from("galleries").remove(photoFiles(row)); throw e; }
-    gPhotos.push({ ...row, hidden_from_guests: false });
-    gUrls[gKey(row)] = URL.createObjectURL((row.thumb_path ? th : prev).blob);
+    if (archived) sent.add(pid);
+    g.nphotos++;
+    const u = URL.createObjectURL((row.thumb_path ? th : prev).blob);
+    if (mine()) { gPhotos.push({ ...row, hidden_from_guests: false }); gUrls[gKey(row)] = u; }
     if (!g.cover_photo_id) {
-      g.cover_photo_id = pid; g.cover = { preview_path: path, thumb_path: row.thumb_path }; COVERS[gKey(g.cover)] = gUrls[gKey(row)];
+      g.cover_photo_id = pid; g.cover = { preview_path: path, thumb_path: row.thumb_path }; COVERS[gKey(g.cover)] = u;
       await sb.from("galleries").update({ cover_photo_id: pid }).eq("id", g.id);
     }
   };
@@ -602,26 +752,40 @@ async function uploadGalleryFiles(g, files) {
   show();
   try {
     await Promise.all([0, 1, 2].map(async () => {
-      while (queue.length) {
-        const job = queue.shift();
-        try { await one(job); } catch (e) { failed.push(job.file.name); console.error(e); }
-        done++; g.nphotos = gPhotos.length; show();
+      while (queue.length && !job.stop) {
+        const it = queue.shift();
+        try { await one(it); } catch (e) { failed.push(it.file.name); console.error(e); }
+        done++; show();
       }
     }));
-  } finally { IMPORTING--; }
+  } finally { IMPORTING--; if (JOB === job) JOB = null; }
+  const failTxt = '<b class="a-warn">' + failed.length + " en échec</b> (" + esc(failed.slice(0, 3).join(", ")) + (failed.length > 3 ? "…" : "") + ")";
+  if (!mine()) { toast("Import interrompu : " + plur(done - failed.length, "photo envoyée", "photos envoyées") + " sur " + todo.length + ". Relancez le même import pour envoyer les autres.", 7000); return; }
   if (archived) {
-    const { error } = await sb.from("galleries").update({ archived_at: null }).eq("id", g.id);
-    if (!error) { g.archived_at = null; await go("galeries", g.id); toast("Galerie rouverte : " + (todo.length - failed.length) + " photos réimportées."); return; }
+    if (failed.length) { importNote("La galerie reste archivée : " + failTxt + ". Relancez le même import, seules les photos manquantes seront envoyées."); return; }
+    const absent = gPhotos.filter((p) => !sent.has(p.id));
+    if (absent.length && !confirm("Il manque " + plur(absent.length, "photo", "photos") + " de la galerie d'origine (" + absent.slice(0, 3).map((p) => p.filename).join(", ") + (absent.length > 3 ? "…" : "") + "). Rouvrir la galerie quand même ? Vos clients verraient des cadres vides à leur place.")) {
+      importNote("La galerie reste archivée : il manque " + plur(absent.length, "photo", "photos") + ". Importez le dossier complet pour la rouvrir."); return;
+    }
+    // Date de fin passée : prolongée, sinon la galerie resterait fermée et serait allégée de nouveau la nuit suivante
+    const patch = { archived_at: null };
+    if (isClosed(g)) patch.expires_at = new Date(addDays(todayYmd(), 30) + "T23:59:00").toISOString();
+    const { error } = await sb.from("galleries").update(patch).eq("id", g.id);
+    if (error) { importNote('<b class="a-warn">Photos envoyées, mais la galerie n\'a pas pu être rouverte.</b> ' + esc(errMsg(error)) + " Relancez le même import."); return; }
+    const n = sent.size; delete SENT[g.id]; Object.assign(g, patch);
+    await go("galeries", g.id);
+    toast("Galerie rouverte : " + plur(n, "photo réimportée", "photos réimportées") + "." + (patch.expires_at ? " Elle est en ligne jusqu'au " + fdate(patch.expires_at) + "." : ""), 7000); return;
   }
   gPhotos.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   redrawPhotos(g);
-  if (repl) { const bx = $("g-repl"); if (bx) bx.checked = false; }
-  const n = todo.length - failed.length - replaced;
+  if (repl && !failed.length) { const bx = $("g-repl"); if (bx) bx.checked = false; }
+  const n = todo.length - failed.length - replaced - resent;
   const made = [...new Set(todo.map((f) => colOf.get(f)).filter(Boolean))];
-  importNote(gPhotos.length + " photos. " + (replaced ? replaced + " remplacée" + (replaced > 1 ? "s" : "") + (wm ? " (avec le ©)" : " (sans ©)") + ", " : "") + n + " importée" + (n > 1 ? "s" : "") + (made.length ? " dans " + made.map((c) => "« " + esc(c) + " »").join(", ") : "") + (moved ? ", " + movedTxt : "") +
+  importNote(nPhotos(gPhotos.length) + ". " + (resent ? plur(resent, "aperçu manquant renvoyé", "aperçus manquants renvoyés") + ", " : "") + (replaced ? replaced + " remplacée" + (replaced > 1 ? "s" : "") + (wm ? " (avec le ©)" : " (sans ©)") + ", " : "") + n + " importée" + (n > 1 ? "s" : "") + (made.length ? " dans " + made.map((c) => "« " + esc(c) + " »").join(", ") : "") + (movedTxt ? ", " + movedTxt : "") +
     (skipped ? ", " + skipped + " déjà présente" + (skipped > 1 ? "s" : "") + " ignorée" + (skipped > 1 ? "s" : "") : "") +
     (refused ? ", " + refused + " fichier" + (refused > 1 ? "s" : "") + " non photo ignoré" + (refused > 1 ? "s" : "") : "") +
-    (failed.length ? '. <b class="a-warn">' + failed.length + " en échec</b> (" + esc(failed.slice(0, 3).join(", ")) + (failed.length > 3 ? "…" : "") + ") : relancez le même import, seules les photos manquantes seront envoyées." : "."));
+    (failed.length ? ". " + failTxt + (repl ? " : relancez le même import, la case « Remplacer » est restée cochée." : " : relancez le même import, seules les photos manquantes seront envoyées.") : ".") +
+    (unsure.length ? ' <b class="a-warn">Plusieurs photos portent le même nom</b> (' + esc([...new Set(unsure)].slice(0, 3).join(", ")) + (new Set(unsure).size > 3 ? "…" : "") + ") : vérifiez que chacune est à sa place." : ""));
 }
 
 // Sous-dossiers d'un dossier importé : une collection par sous-dossier (Lightroom : un dossier par moment).
@@ -679,7 +843,7 @@ const Q_ST = { draft: "Brouillon", sent: "Envoyé", accepted: "Accepté", declin
 let QUOTES = null, QE = null;
 async function loadQuotes() {
   const { data, error } = await sb.from("quotes").select("*").order("created_at", { ascending: false });
-  QUOTES = error ? null : data || [];
+  if (!error) QUOTES = data || []; else if (noTable(error)) QUOTES = null;
 }
 const qMoney = (n) => (Number(n) || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 function qTotals(d) {
@@ -710,13 +874,19 @@ function sellerSnapshot() {
   return { owner: L.owner, status: L.status, address: L.address, siret: L.siret, phone: L.phone, mail: SITE.mail, vat: L.vat, mediator: L.mediator, mediatorUrl: L.mediatorUrl, city: SITE.city, site: siteBase() };
 }
 const qv = (id) => { const el = $(id); return el ? el.value : ""; };
+// Montant illisible : compté 0 à l'écran, mais l'enregistrement est refusé (QE.bad = [champ, message])
+function qNum(id, what) {
+  const n = num(qv(id));
+  if (n === null && !QE.bad) QE.bad = [id, what + " : « " + qv(id).trim() + " » n'est pas un nombre."];
+  return n || 0;
+}
 function readQuote() {
   if (!QE || !$("q-name")) return;
-  const d = QE.data;
+  const d = QE.data; QE.bad = null;
   d.client = { name: qv("q-name").trim(), email: qv("q-email").trim(), phone: qv("q-phone").trim(), address: qv("q-address").trim() };
   d.kind = qv("q-kind"); d.dateText = qv("q-date").trim(); d.place = qv("q-place").trim(); d.delay = qv("q-delay").trim();
-  d.lines = d.lines.map((l, i) => ({ label: qv("q-l" + i + "-label").trim(), detail: qv("q-l" + i + "-detail").trim(), qty: Math.max(0, Number(qv("q-l" + i + "-qty").replace(",", ".")) || 0), unit: Math.max(0, Number(qv("q-l" + i + "-unit").replace(",", ".")) || 0) }));
-  d.deposit = Math.min(100, Math.max(0, Number(qv("q-deposit")) || 0)); d.balance = qv("q-balance").trim(); d.payment = qv("q-payment").trim();
+  d.lines = d.lines.map((l, i) => ({ label: qv("q-l" + i + "-label").trim(), detail: qv("q-l" + i + "-detail").trim(), qty: qNum("q-l" + i + "-qty", "Quantité de la ligne " + (i + 1)), unit: qNum("q-l" + i + "-unit", "Prix de la ligne " + (i + 1)) }));
+  d.deposit = Math.min(100, qNum("q-deposit", "Acompte")); d.balance = qv("q-balance").trim(); d.payment = qv("q-payment").trim();
   d.validity = Number(qv("q-validity")) || 30; d.note = qv("q-note").trim();
   QE.status = qv("q-status") || "draft";
 }
@@ -750,15 +920,15 @@ function viewQuote() {
     '<section class="a-set"><div class="a-lab"><h2>Détail</h2><p>Une ligne par formule ou option. Les prix sont TTC (TVA non applicable en micro-entreprise).</p></div><div class="a-panel">' +
       d.lines.map((l, i) => '<div class="a-qline"><div class="a-f"><label for="q-l' + i + '-label">Désignation</label><div class="a-join"><input class="a-in" id="q-l' + i + '-label" maxlength="120" value="' + esc(l.label) + '"><button type="button" data-a="qdel" data-i="' + i + '" aria-label="Retirer la ligne ' + (i + 1) + '">×</button></div></div>' +
         '<div class="a-f"><label for="q-l' + i + '-detail">Détail (facultatif)</label><textarea class="a-in" id="q-l' + i + '-detail" rows="2" maxlength="400">' + esc(l.detail) + "</textarea></div>" +
-        '<div class="a-qnum"><div class="a-f"><label for="q-l' + i + '-qty">Quantité</label><input class="a-in" id="q-l' + i + '-qty" inputmode="decimal" value="' + esc(String(l.qty)) + '"></div>' +
-        '<div class="a-f"><label for="q-l' + i + '-unit">Prix unitaire (€)</label><input class="a-in" id="q-l' + i + '-unit" inputmode="decimal" value="' + esc(String(l.unit)) + '"></div>' +
+        '<div class="a-qnum"><div class="a-f"><label for="q-l' + i + '-qty">Quantité</label><input class="a-in" id="q-l' + i + '-qty" inputmode="decimal" value="' + esc(numTxt(l.qty)) + '"></div>' +
+        '<div class="a-f"><label for="q-l' + i + '-unit">Prix unitaire (€)</label><input class="a-in" id="q-l' + i + '-unit" inputmode="decimal" value="' + esc(numTxt(l.unit)) + '"></div>' +
         '<p class="a-qamt">Montant<b id="q-l' + i + '-amt">' + qMoney(l.qty * l.unit) + "</b></p></div></div>").join("") +
       '<div class="a-qadd"><div class="a-join"><select class="a-in sel" id="q-pick" aria-label="Formule à ajouter">' + SITE.prices.map((p, i) => '<option value="' + i + '">' + esc(p.name) + " · " + esc(euro(p.price)) + "</option>").join("") + '</select><button type="button" data-a="qaddprice">Ajouter la formule</button></div>' +
         '<button class="btn ghost sm" type="button" data-a="qaddline">Ajouter une ligne libre</button></div>' +
       '<p class="a-qtot" id="q-tot" aria-live="polite">Total <b>' + qMoney(T.total) + "</b>" + (T.dep ? " · acompte " + qMoney(T.dep) + " · solde " + qMoney(T.rest) : "") + "</p>" +
     "</div></section>" +
     '<section class="a-set"><div class="a-lab"><h2>Paiement et validité</h2><p>L\'acompte vient de Mon entreprise ; vous pouvez l\'ajuster pour ce devis.</p></div><div class="a-panel">' +
-      '<div class="ct-two">' + f("q-deposit", "Acompte (%)", String(d.deposit), ' inputmode="numeric" maxlength="3"') +
+      '<div class="ct-two">' + f("q-deposit", "Acompte (%)", numTxt(d.deposit), ' inputmode="decimal" maxlength="6"') +
       '<div class="a-f"><label for="q-validity">Devis valable</label><select class="a-in sel" id="q-validity">' + [15, 30, 60, 90].map((n) => '<option value="' + n + '"' + (Number(d.validity) === n ? " selected" : "") + ">" + n + " jours</option>").join("") + "</select></div></div>" +
       '<div class="ct-two">' + f("q-balance", "Solde payable", d.balance, ' maxlength="80" placeholder="le jour de la séance"') + f("q-payment", "Moyens de paiement", d.payment, ' maxlength="120" placeholder="virement bancaire"') + "</div>" +
       '<div class="a-f"><label for="q-note">Message sur le devis (facultatif)</label><textarea class="a-in" id="q-note" rows="3" maxlength="800" placeholder="Par exemple : merci pour votre confiance, j\'ai hâte de vous rencontrer.">' + esc(d.note) + "</textarea></div>" +
@@ -769,18 +939,22 @@ function viewQuote() {
     "</div></section>" +
     '<div class="a-save"><button class="btn" type="button" data-a="qsave">Enregistrer le devis</button>' + (q.id ? qLink(q) : "") + '<span class="a-note" id="a-qsaved" aria-live="polite"></span></div>';
 }
-async function nextNumber(k) {
-  const y = new Date().getFullYear(), pre = "D-" + y + "-";
-  const { data } = await sb.from("quotes").select("number");
-  const max = (data || []).map((r) => r.number).filter((n) => n && n.startsWith(pre)).reduce((m, n) => Math.max(m, Number(n.slice(pre.length)) || 0), 0);
-  return pre + String(max + 1 + k).padStart(3, "0");
+// Numéro donné par la base : jamais réutilisé, même après la suppression du dernier devis
+async function nextNumber() {
+  const { data, error } = await sb.rpc("next_quote_number");
+  if (error) throw error;
+  if (!data) throw new Error("La base n'a pas donné de numéro de devis. Réessayez.");
+  return data;
 }
 async function saveQuote() {
   readQuote();
   const d = QE.data;
-  if (!d.client.name) { noteA("a-qsaved", "Indiquez le nom du client."); $("q-name").focus(); return; }
+  if (!d.client.name) { refuse("a-qsaved", "Indiquez le nom du client.", "q-name"); return; }
+  if (QE.bad) { refuse("a-qsaved", QE.bad[1], QE.bad[0]); return; }
+  const k = d.lines.findIndex((l) => !l.label && (l.unit || l.detail));
+  if (k >= 0) { refuse("a-qsaved", "La ligne " + (k + 1) + " n'a pas de désignation : complétez-la ou retirez-la.", "q-l" + k + "-label"); return; }
+  if (!d.lines.some((l) => l.label)) { refuse("a-qsaved", "Ajoutez au moins une ligne avec une désignation.", "q-l0-label"); return; }
   d.lines = d.lines.filter((l) => l.label);
-  if (!d.lines.length) { d.lines = [{ label: "", detail: "", qty: 1, unit: 0 }]; draw(); noteA("a-qsaved", "Ajoutez au moins une ligne avec une désignation."); return; }
   if (QE.status === "draft" || !d.seller) d.seller = sellerSnapshot(); // figé une fois le devis envoyé
   d.issued = d.issued || ymd(new Date().toISOString());
   const rec = { client_name: d.client.name.slice(0, 160), total: Math.round(qTotals(d).total * 100) / 100, status: QE.status, data: d, request_id: QE.request_id || null };
@@ -788,11 +962,11 @@ async function saveQuote() {
     const { error } = await sb.from("quotes").update(rec).eq("id", QE.id);
     if (error) throw error;
   } else {
-    for (let k = 0; k < 5; k++) {
-      rec.number = await nextNumber(k);
+    for (let i = 0; i < 5; i++) {
+      rec.number = await nextNumber();
       const { data, error } = await sb.from("quotes").insert(rec).select("*").single();
       if (!error) { QE.id = data.id; QE.number = data.number; break; }
-      if (!/duplicate|unique/i.test(error.message) || k === 4) throw error;
+      if (!/duplicate|unique/i.test(error.message) || i === 4) throw error;
     }
   }
   markClean("qsave");
@@ -815,7 +989,7 @@ function viewDemandes() {
       '<select class="a-in sel" data-a="reqst" data-id="' + r.id + '" aria-label="Statut de la demande de ' + esc(r.name) + '">' + Object.entries(REQ_ST).map(([k, v]) => '<option value="' + k + '"' + (k === r.status ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
       '<button class="btn ghost sm" type="button" data-a="delreq" data-id="' + r.id + '">Supprimer</button></div></div>').join("") + "</div>"
       : '<div class="a-empty"><b>Aucune demande pour l\'instant</b><span class="a-meta">Les messages du formulaire de contact arrivent ici.</span></div>') +
-    (QUOTES && QUOTES.length ? '<section class="a-set"><div class="a-lab"><h2>Devis</h2><p>Les ' + QUOTES.length + " derniers devis, du plus récent au plus ancien.</p></div><div class=\"a-panel\"><ul class=\"a-team\">" + QUOTES.slice(0, 30).map((q) => "<li><span>" + esc(q.number) + " · " + esc(q.client_name) + "<br><small>" + esc(qMoney(q.total)) + " · " + Q_ST[q.status] + " · " + fdate(q.created_at) + '</small></span><button class="btn ghost sm" type="button" data-a="openquote" data-id="' + q.id + '">Ouvrir</button></li>').join("") + "</ul></div></section>" : "") +
+    (QUOTES && QUOTES.length ? '<section class="a-set"><div class="a-lab"><h2>Devis</h2><p>' + (QUOTES.length > 1 ? "Les " + QUOTES.length + " derniers devis, du plus récent au plus ancien." : "Le dernier devis.") + "</p></div><div class=\"a-panel\"><ul class=\"a-team\">" + QUOTES.slice(0, 30).map((q) => "<li><span>" + esc(q.number) + " · " + esc(q.client_name) + "<br><small>" + esc(qMoney(q.total)) + " · " + Q_ST[q.status] + " · " + fdate(q.created_at) + '</small></span><button class="btn ghost sm" type="button" data-a="openquote" data-id="' + q.id + '">Ouvrir</button></li>').join("") + "</ul></div></section>" : "") +
     '<p class="a-note" id="a-note" aria-live="polite"></p><p class="a-meta" style="margin-top:12px">Supprimez les demandes sans suite au bout de trois ans au plus tard (politique de confidentialité).</p>';
 }
 
@@ -844,11 +1018,12 @@ function viewPortfolio() {
       }).join("") + "</div>" +
     "</div></section>";
 }
-let pickCb = null;
+let pickCb = null, pickCur = [];
 function openPick(title, sub, current, multi, cb) {
   if (!PORT.length) { toast("Ajoutez d'abord des photos dans la bibliothèque du portfolio.", 5000); return; }
   $("h-pick").textContent = title; $("pick-sub").textContent = sub; $("pick-err").textContent = "";
-  const cur = new Set([].concat(current || []));
+  pickCur = [].concat(current || []);
+  const cur = new Set(pickCur);
   $("pick-grid").className = "pick" + (multi ? " multi" : "");
   $("pick-grid").innerHTML = PORT.map((p) => '<label><input type="' + (multi ? "checkbox" : "radio") + '" name="pk" value="' + esc(p.storage_path) + '"' + (cur.has(p.storage_path) ? " checked" : "") + ' aria-label="' + esc(p.caption || "Photo") + '"><img alt="" loading="lazy" src="' + esc(p.url) + '"></label>').join("");
   pickCb = cb;
@@ -856,9 +1031,11 @@ function openPick(title, sub, current, multi, cb) {
 }
 $("pick-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const v = [...$("pick-grid").querySelectorAll("input:checked")].map((x) => x.value);
-  if (!v.length) { $("pick-err").textContent = "Choisissez une photo."; return; }
-  closeSheets();
+  const on = [...$("pick-grid").querySelectorAll("input:checked")].map((x) => x.value);
+  if (!on.length) { $("pick-err").textContent = "Choisissez une photo."; return; }
+  // Les photos déjà choisies gardent leur ordre (la première sert de couverture), les nouvelles suivent
+  const v = [...pickCur.filter((x) => on.includes(x)), ...on.filter((x) => !pickCur.includes(x))];
+  closeSheet();
   if (pickCb) pickCb(v);
 });
 // Photos du site : grande (2 400 px) + vignette (1 000 px) pour les petits emplacements et les téléphones
@@ -871,24 +1048,32 @@ let MID_COL = true; // passe à false si la colonne n'existe pas encore
 const pfMidPath = (path, ext) => path.replace(/([^/]+)\.[^./]+$/, "m-$1") + "." + ext;
 const noMidCol = (e) => /mid_(path|width)/i.test(String(e && (e.message || e.details || "")));
 async function uploadPortfolio(files) {
+  if (IMPORTING) { toast("Un import est déjà en cours : attendez qu'il se termine.", 5000); return; }
+  const all = files.length;
   files = files.filter((f) => /^image\/(jpeg|png|webp)$/.test(f.type));
-  if (!files.length) return;
-  let n = 0;
+  if (!files.length) { if (all) tell("pf-count", "Formats acceptés : JPEG, PNG, WebP. Exportez les photos HEIC de l'iPhone en JPEG."); return; }
+  const job = JOB = { stop: false }, failed = [];
+  let n = 0, pos = PORT.reduce((m, p) => Math.max(m, (p.position ?? -1) + 1), 0);
+  IMPORTING++;
+  try {
   for (const file of files) {
+    if (job.stop) break;
     noteA("pf-count", "Import : " + (n + 1) + " / " + files.length + "…");
+    const sentFiles = [];
     try {
       const [prev, th, md] = await makeVariants(file, [{ max: 2400 }, { max: PF_THUMB, q: 0.78 }, { max: PF_MID, q: 0.8 }]);
       const path = `${crypto.randomUUID()}.${prev.ext}`, tpath = pfThumbPath(path, th.ext), mpath = pfMidPath(path, md.ext);
       const { error: e1 } = await sb.storage.from("portfolio").upload(path, prev.blob, { contentType: prev.blob.type, cacheControl: CACHE });
       if (e1) throw e1;
-      const rec = { storage_path: path, width: prev.width, height: prev.height, position: PORT.length };
+      sentFiles.push(path);
+      const rec = { storage_path: path, width: prev.width, height: prev.height, position: pos };
       if (THUMB_COL && th.width < prev.width) {
         const { error: et } = await sb.storage.from("portfolio").upload(tpath, th.blob, { contentType: th.blob.type, cacheControl: CACHE });
-        if (!et) Object.assign(rec, { thumb_path: tpath, thumb_width: th.width });
+        if (!et) { sentFiles.push(tpath); Object.assign(rec, { thumb_path: tpath, thumb_width: th.width }); }
       }
       if (MID_COL && md.width < prev.width) {
         const { error: em } = await sb.storage.from("portfolio").upload(mpath, md.blob, { contentType: md.blob.type, cacheControl: CACHE });
-        if (!em) Object.assign(rec, { mid_path: mpath, mid_width: md.width });
+        if (!em) { sentFiles.push(mpath); Object.assign(rec, { mid_path: mpath, mid_width: md.width }); }
       }
       let ins = await sb.from("portfolio").insert(rec).select("*").single();
       if (ins.error && noMidCol(ins.error)) {
@@ -902,13 +1087,21 @@ async function uploadPortfolio(files) {
         ins = await sb.from("portfolio").insert(rec).select("*").single();
       }
       if (ins.error) throw ins.error;
-      PORT.push(withPfUrls(ins.data));
-    } catch (err) { toast(file.name + " : " + errMsg(err), 5000); }
+      PORT.push(withPfUrls(ins.data)); pos++;
+    } catch (err) {
+      failed.push(file.name); console.error(err);
+      if (sentFiles.length) await sb.storage.from("portfolio").remove(sentFiles); // pas de fichier sans fiche
+    }
     n++;
   }
+  } finally { IMPORTING--; if (JOB === job) JOB = null; }
   img = makeImg(libraryOf(PORT));
-  draw();
-  toast(n + " photo" + (n > 1 ? "s" : "") + " ajoutée" + (n > 1 ? "s" : "") + " à la bibliothèque.");
+  if (tab === "portfolio") redraw();
+  const good = n - failed.length;
+  tell("pf-count", (good ? plur(good, "photo ajoutée", "photos ajoutées") + " à la bibliothèque." : "Aucune photo ajoutée.") +
+    (failed.length ? " " + failed.length + " en échec (" + failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "") + ") : réessayez avec " + (failed.length > 1 ? "celles-ci." : "celle-ci.") : "") +
+    (n < files.length ? " Import interrompu : " + (files.length - n) + " pas envoyée" + (files.length - n > 1 ? "s" : "") + "." : "") +
+    (all > files.length ? " " + plur(all - files.length, "fichier ignoré", "fichiers ignorés") + " (formats acceptés : JPEG, PNG, WebP)." : ""));
 }
 let storyEdit = -1, storyPhotos = [];
 function drawStoryPhotos() {
@@ -918,7 +1111,7 @@ function drawStoryPhotos() {
   }).join("") + '<button type="button" class="btn ghost sm" id="sy-add">Choisir les photos</button>';
   $("sy-add").onclick = () => {
     const keep = [...$("sy-pick").querySelectorAll("input:checked")].map((x) => x.value).filter((r) => !DEMO_DIMS[r]);
-    openPick("Photos de la séance", "La première sert de couverture. Les photos d'exemple sont remplacées par votre choix.", keep, true, (v) => { storyPhotos = v; openSheet("s-story"); drawStoryPhotos(); });
+    openPick("Photos de la séance", "La première sert de couverture. Les photos d'exemple sont remplacées par votre choix.", keep, true, (v) => { storyPhotos = v; sheetTouched(); drawStoryPhotos(); });
   };
 }
 function openStory(i) {
@@ -930,21 +1123,23 @@ function openStory(i) {
   drawStoryPhotos();
   openSheet("s-story");
 }
-$("story-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+$("story-form").addEventListener("submit", once(async () => {
   const title = $("sy-title").value.trim(), photos = [...$("sy-pick").querySelectorAll("input:checked")].map((x) => x.value);
   if (!title) { $("sy-err").textContent = "Donnez un titre à la séance."; return; }
   if (!photos.length) { $("sy-err").textContent = "Choisissez au moins une photo."; return; }
   const base = { title, kind: $("sy-kind").value, place: $("sy-place").value.trim(), when: $("sy-when").value.trim(), text: $("sy-text").value.trim(), photos };
-  if (storyEdit >= 0) {
-    const old = SITE.stories[storyEdit];
-    SITE.stories[storyEdit] = { ...old, ...base, demo: photos.some((r) => DEMO_DIMS[r]) && old.demo };
-  } else {
-    const id = initials(title).toLowerCase() + "-" + rnd(4).toLowerCase();
-    SITE.stories.push({ id, ...base, show: true });
-  }
-  if (await saveSite("Séance enregistrée.")) { closeSheets(); draw(); }
-});
+  const put = () => {
+    if (storyEdit >= 0) {
+      const old = SITE.stories[storyEdit];
+      SITE.stories[storyEdit] = { ...old, ...base, demo: photos.some((r) => DEMO_DIMS[r]) && old.demo };
+    } else {
+      const id = initials(title).toLowerCase() + "-" + rnd(4).toLowerCase();
+      SITE.stories.push({ id, ...base, show: true });
+    }
+  };
+  if (await applySite(["stories"], put, "Séance enregistrée.")) { closeSheets(); redraw(); }
+  else $("sy-err").textContent = "Séance pas encore enregistrée : votre saisie est gardée, réessayez.";
+}));
 
 // =================================================================== avis
 function viewAvis() {
@@ -977,7 +1172,7 @@ let revEdit = -1, revImg = null;
 function drawRevImg() {
   const d = revImg ? img(revImg) : null;
   $("r-pick").innerHTML = (d ? '<label><input type="radio" checked aria-label="Photo choisie"><img alt="" src="' + esc(d.src) + '"></label>' : "") + '<button type="button" class="btn ghost sm" id="r-choose">' + (d ? "Changer" : "Choisir une photo") + "</button>";
-  $("r-choose").onclick = () => openPick("Photo de l'avis", "Une photo de leur séance, de préférence.", revImg, false, (v) => { revImg = v[0]; openSheet("s-rev"); drawRevImg(); });
+  $("r-choose").onclick = () => openPick("Photo de l'avis", "Une photo de leur séance, de préférence.", revImg, false, (v) => { revImg = v[0]; sheetTouched(); drawRevImg(); });
 }
 function openRev(i) {
   revEdit = i;
@@ -990,19 +1185,19 @@ function openRev(i) {
 }
 function revCount() { $("r-count").textContent = $("r-text").value.length + " / 600 caractères"; }
 $("r-text").addEventListener("input", revCount);
-$("rev-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+$("rev-form").addEventListener("submit", once(async () => {
   const who = $("r-who").value.trim(), body = $("r-text").value.trim().replace(/^[«"\s]+|[»"\s]+$/g, "");
   if (!who || !body) { $("r-err").textContent = !who ? "Indiquez le nom des clients." : "Écrivez leur avis."; return; }
   const row = { who, ctx: $("r-ctx").value.trim() || null, body, image_path: revImg || null, updated_at: new Date().toISOString() };
   const q = revEdit >= 0 ? sb.from("reviews").update(row).eq("id", REVS[revEdit].id) : sb.from("reviews").insert({ ...row, status: "published", position: -1 });
   const { error } = await q;
-  if (error) { $("r-err").textContent = error.message; return; }
-  await loadReviews(); closeSheets(); draw(); noteA("a-note", "Avis enregistré.");
-});
+  if (error) { $("r-err").textContent = errMsg(error); return; }
+  await loadReviews(); closeSheets(); draw(); tell("a-note", "Avis enregistré.");
+}));
 $("r-del").onclick = async () => {
   if (revEdit < 0 || !confirm("Supprimer cet avis ?")) return;
-  await sb.from("reviews").delete().eq("id", REVS[revEdit].id);
+  const { error } = await sb.from("reviews").delete().eq("id", REVS[revEdit].id);
+  if (error) { $("r-err").textContent = errMsg(error); return; }
   await loadReviews(); closeSheets(); draw(); noteA("a-note", "Avis supprimé.");
 };
 
@@ -1036,6 +1231,22 @@ function viewSite() {
     "</div></section>" +
     '<div class="a-save"><button class="btn" type="button" data-a="savesite">Enregistrer</button><span class="a-note" id="a-saved" aria-live="polite"></span></div>';
 }
+// Images d'aperçu qui ne servent plus (gardées 2 jours : le site déjà publié peut encore les montrer)
+async function cleanShare() {
+  const { data, error } = await sb.storage.from("portfolio").list("", { limit: 100, search: "partage-" });
+  if (error || !data) return;
+  const keep = SITE_SAVED && SITE_SAVED.shareImg && SITE_SAVED.shareImg.path, limit = Date.now() - 2 * 864e5;
+  const rm = data.filter((f) => /^partage-[0-9a-f-]{36}\.jpg$/.test(f.name) && f.name !== keep && f.created_at && new Date(f.created_at) < limit).map((f) => f.name);
+  if (rm.length) await sb.storage.from("portfolio").remove(rm);
+}
+// Image d'aperçu d'une ancienne version : refaite si son fichier n'existe plus, abandonnée si la photo a été supprimée
+async function checkShare(s) {
+  const p = PORT.find((x) => x.storage_path === s.from);
+  if (!p) return null;
+  const { data, error } = await sb.storage.from("portfolio").list("", { limit: 5, search: s.path });
+  if (error || (data || []).some((f) => f.name === s.path)) return s;
+  try { return await makeShareImage(p); } catch { return null; }
+}
 // Photo d'aperçu du site (réseaux, messageries) : recadrée en 1 200 × 630 autour du point important
 async function makeShareImage(p) {
   const res = await fetch(p.mid || p.url);
@@ -1055,14 +1266,14 @@ async function makeShareImage(p) {
 const PDETAIL_MAX = 400;
 // Une formule : nom, prix, ce qui est compris (le champ s'agrandit pour montrer tout le texte)
 let pOpen = []; // formules ouvertes pour être modifiées (même ordre que SITE.prices)
-const priceShort = (p) => (onQuote(p) ? "Sur devis" : p.price ? euro(p.price) : "Prix à indiquer");
+const priceShort = (p) => (onQuote(p) ? "Sur devis" : num(p.price) ? euro(num(p.price)) : num(p.price) === null ? "Prix à corriger" : "Prix à indiquer");
 function priceCard(p, i) {
   const q = onQuote(p), d = String(p.detail || ""), n = SITE.prices.length;
   return '<details class="a-fcard" data-pi="' + i + '"' + (pOpen[i] ? " open" : "") + '><summary><span class="a-fnum" aria-hidden="true">' + (i + 1) + "</span>" +
     '<span class="a-fsum"><b id="p-sn' + i + '">' + esc(p.name || "Formule sans nom") + '</b><span id="p-sd' + i + '">' + esc(d || "Ce qui est compris : à écrire") + "</span></span>" +
     '<span class="a-fpr" id="p-sp' + i + '">' + esc(priceShort(p)) + "</span></summary>" +
     '<div class="a-fbody"><div class="a-frow"><div class="a-f"><label for="p-n' + i + '">Nom</label><input class="a-in" id="p-n' + i + '" maxlength="40" value="' + esc(p.name) + '"></div>' +
-    '<div class="a-f a-fprice"><label for="p-p' + i + '">Prix</label><div class="a-eur"><input class="a-in" id="p-p' + i + '" inputmode="numeric" value="' + (p.price || "") + '" aria-describedby="p-q' + i + '"><span aria-hidden="true">€</span></div></div></div>' +
+    '<div class="a-f a-fprice"><label for="p-p' + i + '">Prix</label><div class="a-eur"><input class="a-in" id="p-p' + i + '" inputmode="decimal" value="' + esc(typeof p.price === "string" ? p.price : numTxt(p.price || "")) + '" aria-describedby="p-q' + i + '"><span aria-hidden="true">€</span></div></div></div>' +
     '<p class="a-meta a-fquote" id="p-q' + i + '"' + (q ? "" : " hidden") + ">Formule de mariage : le site affiche « Sur devis ». Le prix sert seulement à vos devis.</p>" +
     '<div class="a-f"><div class="a-flab"><label for="p-d' + i + '">Ce qui est compris</label><span class="a-meta a-fcnt" id="p-c' + i + '">' + d.length + " / " + PDETAIL_MAX + '</span></div><textarea class="a-in a-grow" id="p-d' + i + '" maxlength="' + PDETAIL_MAX + '" rows="2">' + esc(d) + "</textarea></div>" +
     '<div class="a-ffoot"><button class="a-flink" type="button" data-a="pup" data-i="' + i + '"' + (i ? "" : " disabled") + ' aria-label="Monter ' + esc(p.name) + '">↑ Monter</button>' +
@@ -1075,15 +1286,25 @@ $("a-main").addEventListener("toggle", (e) => {
 }, true);
 // Champ de texte qui grandit avec son contenu
 const grow = (t) => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; };
+// Lit le formulaire tel qu'il est tapé ; siteFormBad() dit ensuite ce qui empêche d'enregistrer
 function readSiteForm() {
   SITE.t1 = $("s-t1").value.trim() || SITE.t1; SITE.t2 = $("s-t2").value.trim(); SITE.lede = $("s-lede").value.trim(); SITE.kicker = $("s-kick").value.trim();
-  SITE.prices = SITE.prices.map((p, i) => ({ name: $("p-n" + i).value.trim() || p.name || "Nouvelle formule", detail: $("p-d" + i).value.trim(), price: parseInt($("p-p" + i).value.replace(/\D/g, ""), 10) || 0 }));
-  const m = $("s-mail").value.trim(); if (EMAIL.test(m)) SITE.mail = m;
-  const ig = $("s-ig").value.trim(); if (/^https:\/\//.test(ig)) SITE.ig = ig;
-  const gw = $("s-gwrite").value.trim(), gr = $("s-gread").value.trim();
-  SITE.gWrite = /^https:\/\//.test(gw) ? gw : ""; SITE.gRead = /^https:\/\//.test(gr) ? gr : "";
+  SITE.prices = SITE.prices.map((p, i) => { const v = $("p-p" + i).value, n = num(v); return { name: $("p-n" + i).value.trim() || p.name || "Nouvelle formule", detail: $("p-d" + i).value.trim(), price: n === null ? v.trim() : n }; });
+  const url = (id) => { const v = $(id).value.trim(); return v && /^[\w-]+(\.[\w-]+)+(\/|$)/.test(v) ? "https://" + v : v.replace(/^http:\/\//i, "https://"); };
+  SITE.mail = $("s-mail").value.trim();
+  SITE.ig = url("s-ig").replace(/^@([\w.]+)$/, "https://www.instagram.com/$1");
+  SITE.gWrite = url("s-gwrite"); SITE.gRead = url("s-gread");
   SITE.seoTitle = $("s-seot").value.trim() || SITE.seoTitle; SITE.seoDesc = $("s-seod").value.trim() || SITE.seoDesc;
   SITE.city = $("s-city").value.trim() || SITE.city; SITE.area = $("s-area").value.trim() || SITE.area;
+}
+function siteFormBad() {
+  const i = SITE.prices.findIndex((p) => typeof p.price === "string"), web = (v) => /^https:\/\/[^\s/]+\.[^\s/]+/.test(v);
+  if (i >= 0) return ["p-p" + i, "Le prix de « " + SITE.prices[i].name + " » n'est pas un nombre : « " + SITE.prices[i].price + " »."];
+  if (!EMAIL.test(SITE.mail)) return ["s-mail", "L'e-mail de contact n'est pas complet."];
+  if (!web(SITE.ig)) return ["s-ig", "Le lien Instagram n'est pas complet. Exemple : https://www.instagram.com/votre.compte"];
+  if (SITE.gWrite && !web(SITE.gWrite)) return ["s-gwrite", "Le lien pour laisser un avis Google doit commencer par https://"];
+  if (SITE.gRead && !web(SITE.gRead)) return ["s-gread", "Le lien de vos avis Google doit commencer par https://"];
+  return null;
 }
 
 // =================================================================== réglages
@@ -1146,9 +1367,9 @@ function mailPrev(subj, body) {
 }
 async function loadAdmins() {
   const { data, error } = await sb.rpc("list_admins");
-  if (error) { toast(error.message); return; }
+  if (error) { toast(errMsg(error)); return; }
   ADMINS = data || [];
-  if (tab === "compte") draw();
+  if (tab === "compte") redraw();
 }
 function strongPassword() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -1186,6 +1407,20 @@ function draw() {
   $("a-main").querySelectorAll("textarea.a-grow").forEach(grow);
   navSync();
 }
+// Redessine la page en gardant ce qui est tapé et pas encore enregistré (sauf les champs « skip », relus avant)
+function redraw(skip) {
+  const fields = () => [...$("a-main").querySelectorAll("input, textarea, select")], key = (el) => el.id || (el.dataset.a === "caption" ? "caption:" + el.dataset.id : "");
+  const kept = fields().filter((el) => key(el) && !/^(file|radio)$/.test(el.type) && !el.readOnly && !(skip && skip.test(el.id))).map((el) => [key(el), el.type === "checkbox", el.type === "checkbox" ? el.checked : el.value]);
+  draw();
+  const now = new Map(fields().map((el) => [key(el), el]));
+  kept.forEach(([k, box, v]) => {
+    const el = now.get(k); if (!el) return;
+    if (box) { el.checked = v; return; }
+    const was = el.value; if (was === v) return;
+    el.value = v; if (el.tagName === "SELECT" && el.value !== v) el.value = was;
+  });
+  $("a-main").querySelectorAll("textarea.a-grow").forEach(grow);
+}
 // Modifications non enregistrées : bandeau « Enregistrer » et alerte avant de quitter
 const DIRTY = new Set();
 const SAVE_OF = (id) => !id ? null : /^g-(?!link$|col$|wm$|repl$)/.test(id) ? "save" : /^(s-|p-)/.test(id) ? "savesite" : /^l-/.test(id) ? "savelegal" : /^m-/.test(id) ? "savetpl" : /^rp-/.test(id) ? "savereplies" : /^st-/.test(id) ? "savestore" : /^q-(?!pick$)/.test(id) ? "qsave" : null;
@@ -1198,9 +1433,15 @@ function markDirty(act) { if (act) { DIRTY.add(act); dirtySync(); } }
 function markClean(act) { DIRTY.delete(act); dirtySync(); }
 function leaveOk() {
   if (IMPORTING && !confirm("Un import de photos est en cours. Quitter cette page l'interrompt. Continuer ?")) return false;
-  if (!DIRTY.size) return true;
-  if (!confirm("Des modifications ne sont pas enregistrées. Les abandonner ?")) return false;
-  DIRTY.clear(); dirtySync(); return true;
+  if (DIRTY.size && !confirm("Des modifications ne sont pas enregistrées. Les abandonner ?")) return false;
+  if (JOB) JOB.stop = true; // l'import s'arrête vraiment après les photos en cours d'envoi
+  if (DIRTY.size) dropDraft();
+  return true;
+}
+// Abandon des modifications : l'écran revient à ce qui est vraiment en ligne (un brouillon ne part pas plus tard)
+function dropDraft() {
+  DIRTY.clear(); dirtySync();
+  if (SITE_SAVED) { SITE = clone(SITE_SAVED); pOpen = []; }
 }
 window.addEventListener("beforeunload", (e) => { if (DIRTY.size || IMPORTING) { e.preventDefault(); e.returnValue = ""; } });
 $("a-dirty-save").addEventListener("click", () => {
@@ -1208,20 +1449,33 @@ $("a-dirty-save").addEventListener("click", () => {
   if (btn) btn.click(); else { DIRTY.clear(); dirtySync(); }
 });
 
+let navSeq = 0;
 async function go(t, id) {
   if (!leaveOk()) return;
+  const my = ++navSeq, old = () => my !== navSeq; // une autre page a été demandée entre-temps
   tab = t; openId = id || null; gShowAll = false; moreOpen = false; gFilter = "*"; gPick = null; gPickLast = null;
+  if (!LOADED) { await start(); return; }
   if (t === "galeries" && openId) {
     $("a-main").innerHTML = '<p class="a-meta">Chargement de la galerie…</p>';
-    try { await loadGalleryPhotos(galById(openId)); } catch (e) { toast(errMsg(e)); }
+    try {
+      const g = galById(openId);
+      if (!g) throw new Error("Cette galerie n'existe plus.");
+      await loadGalleryPhotos(g);
+      if (SEL[g.id]) await loadSelNames();
+    } catch (e) {
+      if (old()) return;
+      openId = null; toast("Galerie non ouverte. " + errMsg(e), 7000); // jamais la fiche d'une galerie sans SES photos
+    }
+    if (old()) return;
   }
   if (t === "selections") t = tab = "galeries"; // ancien onglet : les sélections sont dans chaque galerie
-  if (t === "galeries" && openId && SEL[openId]) await loadSelNames();
+  if (t === "accueil" || t === "demandes") await refreshNews().catch((e) => toast(errMsg(e), 5000));
   if (t === "demandes" || t === "devis") await loadQuotes();
   if (t === "devis" && !QE) t = tab = "demandes";
   if (t === "compte") { loadAdmins(); await Promise.all([loadHistory(), loadStorage()]); }
   if (t === "site") await loadHistory();
   if (t === "corbeille") await loadTrash();
+  if (old()) return;
   draw();
   window.scrollTo(0, 0);
 }
@@ -1231,12 +1485,17 @@ $("a-nav").addEventListener("click", (e) => { const b = e.target.closest("[data-
 $("a-main").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]");
   if (!b || b.tagName === "INPUT" || b.tagName === "SELECT") return;
+  if (b.dataset.busy) return; // double clic : l'action est déjà en cours
   const a = b.dataset.a, g = openId && galById(openId);
+  // Code changé à l'écran mais pas encore enregistré : le lien, le message et le QR code porteraient l'ancien
+  const oldCode = () => $("g-code") && (normCode($("g-code").value) !== (g.owner_code || "") || normCode($("g-gcode").value) !== (g.guest_code || ""));
+  b.dataset.busy = "1";
   try {
     if (a === "regen" || a === "regen2") markDirty("save");
-    if (a === "addprice" || a === "delprice") markDirty("savesite");
-    if (a === "addreply" || a === "delreply") markDirty("savereplies");
-    if (a === "open") await go("galeries", b.dataset.id);
+    if (a === "addprice") markDirty("savesite");
+    if (a === "addreply") markDirty("savereplies");
+    if (a === "reload") await start();
+    else if (a === "open") await go("galeries", b.dataset.id);
     else if (a === "booknew") openBook(null, b.dataset.day ? { day: b.dataset.day } : null);
     else if (a === "bookedit") openBook(AG.find((x) => x.id === b.dataset.id));
     else if (a === "bookgal") await galleryFromBooking(AG.find((x) => x.id === b.dataset.id));
@@ -1249,29 +1508,44 @@ $("a-main").addEventListener("click", async (e) => {
     else if (a === "new") { dupFrom = null; $("h-new").textContent = "Nouvelle galerie"; $("n-err").textContent = ""; $("n-name").value = ""; $("n-date").value = ""; openSheet("s-new"); }
     else if (a === "dupgal") { dupFrom = g; $("h-new").textContent = "Nouvelle galerie avec les réglages de « " + g.title + " »"; $("n-err").textContent = ""; $("n-name").value = ""; $("n-date").value = ""; $("n-kind").value = g.kind || "Mariage"; openSheet("s-new"); }
     else if (a === "backup") await makeBackup();
-    else if (a === "preview") { if ($("s-t1")) readSiteForm(); openPreview(SITE); }
-    else if (a === "histmore") { histAll = !histAll; draw(); const nb = $("a-main").querySelector('[data-a="histmore"]'); if (!histAll && nb) nb.scrollIntoView({ block: "center" }); }
+    else if (a === "preview") {
+      if (!$("s-t1")) { openPreview(SITE); return; }
+      // L'aperçu montre ce qui est tapé ; les textes en mémoire restent ceux du site tant que rien n'est enregistré
+      const kept = Object.fromEntries(SITE_FORM.map((k) => [k, clone(SITE[k])]));
+      readSiteForm();
+      const bad = siteFormBad(), shown = clone(SITE);
+      Object.assign(SITE, kept);
+      if (bad && bad[0].startsWith("p-p")) { refuse("a-saved", bad[1], bad[0]); return; }
+      openPreview(shown);
+    }
+    else if (a === "histmore") { histAll = !histAll; redraw(); const nb = $("a-main").querySelector('[data-a="histmore"]'); if (!histAll && nb) nb.scrollIntoView({ block: "center" }); }
     else if (a === "histprev") await previewVersion(Number(b.dataset.id));
     else if (a === "histrest") { if (confirm("Revenir à cette version du site ? Les textes, tarifs et réglages actuels seront remplacés (et gardés dans l'historique).")) await restoreVersion(Number(b.dataset.id)); }
     else if (a === "trashrest") await restoreTrash(b.dataset.id);
-    else if (a === "trashdel") { const t = TRASH.find((x) => x.id === b.dataset.id); if (confirm("Supprimer définitivement « " + t.label + " » ? Ce n'est plus récupérable.")) { await destroyTrash(t); draw(); } }
+    else if (a === "trashdel") { const t = TRASH.find((x) => x.id === b.dataset.id); if (confirm("Supprimer définitivement « " + t.label + " » ? Ce n'est plus récupérable.")) { try { await destroyTrash(t); } finally { await loadTrash(); draw(); } toast("Supprimé définitivement."); } }
     else if (a === "focuspf") { const p = PORT.find((x) => x.id === b.dataset.id); openFocus("portfolio", p, p.url); }
     else if (a === "focusph") { const p = gPhotos.find((x) => x.id === b.dataset.pid); openFocus("photos", p, gUrls[gKey(p)]); }
-    else if (a === "copylink") copy($("g-link").value, $("a-note"), "Lien copié.");
-    else if (a === "regen") { $("g-code").value = newCode($("g-title").value || g.title); noteA("a-note", "Nouveau code : " + $("g-code").value + ". Enregistrez pour l'appliquer."); }
-    else if (a === "regen2") { $("g-gcode").value = newGuestCode($("g-title").value || g.title); noteA("a-note", "Nouveau code invités : " + $("g-gcode").value + ". Enregistrez pour l'appliquer."); }
-    else if (a === "msg") { if (!g.owner_code) { noteA("a-note", "Enregistrez d'abord un code des clients."); return; } copy(clientMessage(g), $("a-note"), "Message copié, prêt à coller dans un e-mail ou un SMS."); }
+    else if (a === "copylink") { if (oldCode()) { tell("a-note", "Enregistrez d'abord le nouveau code : le lien changera."); return; } copyT($("g-link").value, "a-note", "Lien copié."); }
+    else if (a === "regen") { $("g-code").value = newCode($("g-title").value || g.title); tell("a-note", "Nouveau code : " + $("g-code").value + ". Enregistrez pour l'appliquer."); }
+    else if (a === "regen2") { $("g-gcode").value = newGuestCode($("g-title").value || g.title); tell("a-note", "Nouveau code invités : " + $("g-gcode").value + ". Enregistrez pour l'appliquer."); }
+    else if (a === "msg") {
+      if (!g.owner_code) { refuse("a-note", "Enregistrez d'abord un code des clients.", "g-code"); return; }
+      if (oldCode()) { tell("a-note", "Enregistrez d'abord le nouveau code : le message contiendrait l'ancien."); return; }
+      if (!isOnline(g)) { tell("a-note", notOnline(g)); return; }
+      copyT(clientMessage(g), "a-note", "Message copié, prêt à coller dans un e-mail ou un SMS.");
+    }
     else if (a === "save") await saveGallery(g);
     else if (a === "sendmail") {
-      if (DIRTY.has("save")) { noteA("a-note", "Enregistrez d'abord vos modifications."); return; }
-      if (!g.client_email) { noteA("a-note", "Ajoutez l'e-mail des clients (section Accès), puis enregistrez."); $("g-email").focus(); return; }
-      if (g.status !== "published") { noteA("a-note", "Cochez « Galerie visible par les clients » et enregistrez avant d'envoyer le lien."); return; }
+      if (DIRTY.has("save")) { tell("a-note", "Enregistrez d'abord vos modifications."); return; }
+      if (!g.client_email) { refuse("a-note", "Ajoutez l'e-mail des clients (section Accès), puis enregistrez.", "g-email"); return; }
+      if (!isOnline(g)) { tell("a-note", notOnline(g)); return; }
       $("ml-to").textContent = g.client_email; $("ml-err").textContent = "";
       $("ml-subj").value = "Vos photos sont en ligne";
       $("ml-body").value = mailMessage(g);
       $("ml-again").hidden = !g.link_sent_at; $("ml-again").textContent = g.link_sent_at ? "Déjà envoyé le " + fdate(g.link_sent_at) + "." : "";
       openSheet("s-mail");
     }
+    else if ((a === "card" || a === "qrpng") && oldCode()) tell("card-note", "Enregistrez d'abord le nouveau code : l'image contiendrait l'ancien.");
     else if (a === "card") {
       noteA("card-note", "Préparation de la carte…");
       if (document.fonts && document.fonts.load) await Promise.all(['300 italic 120px "Cormorant Garamond"', '400 40px "Jost"', '500 56px "Jost"'].map((f) => document.fonts.load(f).catch(() => null)));
@@ -1320,7 +1594,7 @@ $("a-main").addEventListener("click", async (e) => {
     else if (a === "delphoto") {
       const p = gPhotos.find((x) => x.id === b.dataset.pid);
       if (TRASH !== null) {
-        await trashPhoto(g, p); await loadTrash();
+        await trashPhoto(p); await loadTrash();
       } else {
         if (!confirm("Supprimer la photo " + p.filename + " de la galerie ?")) return;
         const { error } = await sb.from("photos").delete().eq("id", p.id);
@@ -1332,6 +1606,7 @@ $("a-main").addEventListener("click", async (e) => {
       redrawPhotos(g); noteA("g-count", gPhotos.length + " photos." + (TRASH !== null ? " Photo mise à la corbeille (30 jours pour la restaurer)." : ""));
     }
     else if (a === "delgal") {
+      if (IMPORTING) { toast("Un import de photos est en cours : attendez qu'il se termine.", 5000); return; }
       if (TRASH !== null) {
         if (!confirm("Mettre la galerie « " + g.title + " » à la corbeille ? Les clients n'y ont plus accès. Vous pourrez la restaurer pendant 30 jours (Galeries → Corbeille).")) return;
         await trashGallery(g);
@@ -1343,17 +1618,18 @@ $("a-main").addEventListener("click", async (e) => {
         const { error } = await sb.from("galleries").delete().eq("id", g.id);
         if (error) throw error;
       }
-      await Promise.all([loadGalleries(), loadTrash()]); await go("galeries"); toast(TRASH !== null ? "Galerie mise à la corbeille." : "Galerie supprimée.");
+      DIRTY.clear(); dirtySync(); // la fiche n'existe plus : rien à enregistrer
+      await Promise.all([loadGalleries(), loadTrash(), loadBookings()]); await go("galeries"); toast(TRASH !== null ? "Galerie mise à la corbeille." : "Galerie supprimée.");
     }
     else if (a === "nums") {
       const s = SEL[b.dataset.id], names = s.photo_ids.map(nameOf);
-      copy(names.join(", "), $("a-note"), names.length + " noms copiés : " + names.slice(0, 5).join(", ") + (names.length > 5 ? "…" : ""));
+      copyT(names.join(", "), "a-note", plur(names.length, "nom copié", "noms copiés") + " : " + names.slice(0, 5).join(", ") + (names.length > 5 ? "…" : ""));
     }
     else if (a === "treat") {
       const gt = galById(b.dataset.id), now = new Date().toISOString();
       const { error } = await sb.from("galleries").update({ treated_at: now }).eq("id", gt.id);
       if (error) throw error;
-      gt.treated_at = now; draw();
+      gt.treated_at = now; redraw(); // le lien HD ou une date en cours de saisie restent à l'écran
     }
     else if (a === "delreq") {
       if (!confirm("Supprimer cette demande ?")) return;
@@ -1362,33 +1638,44 @@ $("a-main").addEventListener("click", async (e) => {
       REQS = REQS.filter((x) => x.id !== b.dataset.id); draw();
     }
     else if (a === "delpf") {
-      const p = PORT.find((x) => x.id === b.dataset.id);
-      const used = SITE.stories.some((s) => s.photos.includes(p.storage_path)) || Object.values(SITE.slots).includes(p.storage_path) || REVS.some((r) => r.image_path === p.storage_path);
-      if (!confirm(used ? "Cette photo est utilisée sur le site (séance, accueil ou avis). La supprimer quand même ?" : "Supprimer cette photo du portfolio ?")) return;
-      const { error } = await sb.from("portfolio").delete().eq("id", p.id);
-      if (error) throw error;
-      await sb.storage.from("portfolio").remove([p.storage_path, p.thumb_path, p.mid_path].filter(Boolean));
+      const p = PORT.find((x) => x.id === b.dataset.id), ref = p.storage_path;
+      const revs = REVS.filter((r) => r.image_path === ref), share = SITE.shareImg && SITE.shareImg.from === ref ? SITE.shareImg : null;
+      const inSite = SITE.stories.some((s) => s.photos.includes(ref)) || Object.values(SITE.slots).includes(ref) || !!share;
+      if (!confirm(inSite || revs.length ? "Cette photo est utilisée sur le site (séance, accueil, avis ou aperçu de partage). La supprimer quand même ?" : "Supprimer cette photo du portfolio ?")) return;
+      // D'abord ce qui montre la photo, puis ses fichiers, sa fiche en dernier : en cas de panne, on peut recommencer
+      if (inSite) {
+        const ok = await applySite(["stories", "slots", "shareImg"], () => {
+          SITE.stories.forEach((s) => { s.photos = s.photos.filter((x) => x !== ref); });
+          Object.keys(SITE.slots).forEach((k) => { if (SITE.slots[k] === ref) delete SITE.slots[k]; });
+          if (share) delete SITE.shareImg;
+        });
+        if (!ok) return;
+      }
+      if (revs.length) {
+        const { error } = await sb.from("reviews").update({ image_path: null }).in("id", revs.map((r) => r.id));
+        if (error) throw error;
+        revs.forEach((r) => { r.image_path = null; });
+      }
+      const { error: e1 } = await sb.storage.from("portfolio").remove([ref, p.thumb_path, p.mid_path, share && share.path].filter(Boolean));
+      if (e1) throw e1;
+      const { error: e2 } = await sb.from("portfolio").delete().eq("id", p.id);
+      if (e2) throw e2;
       PORT = PORT.filter((x) => x.id !== p.id);
-      SITE.stories.forEach((s) => { s.photos = s.photos.filter((r) => r !== p.storage_path); });
-      Object.keys(SITE.slots).forEach((k) => { if (SITE.slots[k] === p.storage_path) delete SITE.slots[k]; });
       img = makeImg(libraryOf(PORT));
-      if (used) await saveSite();
-      draw();
+      redraw(); toast("Photo supprimée.");
     }
     else if (a === "slot") {
       const k = b.dataset.k;
-      openPick(SLOT_LABELS[k], "Photo affichée à cet emplacement de l'accueil.", SITE.slots[k], false, async (v) => { SITE.slots[k] = v[0]; if (await saveSite("Photo de l'accueil changée.")) draw(); });
+      openPick(SLOT_LABELS[k], "Photo affichée à cet emplacement de l'accueil.", SITE.slots[k], false, async (v) => { if (await applySite(["slots"], () => { SITE.slots[k] = v[0]; }, "Photo de l'accueil changée.")) redraw(); });
     }
     else if (a === "newstory") openStory(-1);
     else if (a === "editstory") openStory(Number(b.dataset.i));
     else if (a === "delstory") {
       const i = Number(b.dataset.i);
       if (!confirm("Supprimer la séance « " + SITE.stories[i].title + " » du site ? Les photos restent dans la bibliothèque.")) return;
-      SITE.stories.splice(i, 1);
-      if (await saveSite("Séance supprimée.")) draw();
+      if (await applySite(["stories"], () => { SITE.stories.splice(i, 1); }, "Séance supprimée.")) redraw();
     }
-    else if (a === "sup") { const i = Number(b.dataset.i), L = SITE.stories; [L[i - 1], L[i]] = [L[i], L[i - 1]]; if (await saveSite()) draw(); }
-    else if (a === "sdown") { const i = Number(b.dataset.i), L = SITE.stories; [L[i + 1], L[i]] = [L[i], L[i + 1]]; if (await saveSite()) draw(); }
+    else if (a === "sup" || a === "sdown") { const i = Number(b.dataset.i), j = a === "sup" ? i - 1 : i + 1; if (await applySite(["stories"], () => { const L = SITE.stories; [L[j], L[i]] = [L[i], L[j]]; })) redraw(); }
     else if (a === "addrev") openRev(-1);
     else if (a === "editrev") openRev(Number(b.dataset.i));
     else if (a === "revup") {
@@ -1396,8 +1683,8 @@ $("a-main").addEventListener("click", async (e) => {
       const list = REVS.filter((r) => r.status !== "pending" && !r.is_private);
       const i1 = list.indexOf(r1), i2 = list.indexOf(r2);
       [list[i1], list[i2]] = [list[i2], list[i1]];
-      await Promise.all(list.map((r, k) => sb.from("reviews").update({ position: k }).eq("id", r.id)));
-      await loadReviews(); draw();
+      const bad = (await Promise.all(list.map((r, k) => sb.from("reviews").update({ position: k }).eq("id", r.id)))).find((x) => x.error);
+      await loadReviews(); draw(); if (bad) throw bad.error;
     }
     else if (a === "revok" || a === "revno" || a === "revread") {
       const r = REVS[Number(b.dataset.i)];
@@ -1408,13 +1695,15 @@ $("a-main").addEventListener("click", async (e) => {
     }
     else if (a === "revdel") {
       if (!confirm("Supprimer ce message ?")) return;
-      await sb.from("reviews").delete().eq("id", REVS[Number(b.dataset.i)].id);
-      await loadReviews(); draw(); noteA("a-note", "Message supprimé.");
+      const { error } = await sb.from("reviews").delete().eq("id", REVS[Number(b.dataset.i)].id);
+      if (error) throw error;
+      await loadReviews(); draw(); tell("a-note", "Message supprimé.");
     }
     else if (a === "addprice") { readSiteForm(); SITE.prices.push({ name: "", detail: "", price: 0 }); pOpen[SITE.prices.length - 1] = true; draw(); const k = SITE.prices.length - 1; $("p-n" + k).focus(); noteA("a-saved", "Pensez à enregistrer."); }
     else if (a === "delprice") {
       readSiteForm(); const k = Number(b.dataset.i), nm = SITE.prices[k].name;
       if (nm && !confirm("Retirer la formule « " + nm + " » ? Elle disparaîtra du site quand vous enregistrerez.")) return;
+      markDirty("savesite");
       SITE.prices.splice(k, 1); pOpen.splice(k, 1); draw(); noteA("a-saved", "Formule retirée. Pensez à enregistrer.");
     }
     else if (a === "pup" || a === "pdown") {
@@ -1424,14 +1713,22 @@ $("a-main").addEventListener("click", async (e) => {
       const nb = $("a-main").querySelector('[data-a="' + a + '"][data-i="' + t + '"]'); if (nb && !nb.disabled) nb.focus(); else $("p-n" + t).focus();
       noteA("a-saved", "Ordre changé. Pensez à enregistrer.");
     }
-    else if (a === "savesite") { readSiteForm(); if (await saveSite()) { markClean("savesite"); draw(); noteA("a-saved", "Enregistré. Le site est à jour."); } }
+    else if (a === "savesite") {
+      readSiteForm();
+      const bad = siteFormBad(); if (bad) { refuse("a-saved", bad[1], bad[0]); return; }
+      if (await saveSite(SITE_FORM)) { markClean("savesite"); if (tab === "site") draw(); noteA("a-saved", "Enregistré. Le site est à jour."); }
+    }
     else if (a === "savelegal") {
       const sir = $("l-siret").value.replace(/\s/g, "");
-      if (sir && !/^\d{14}$/.test(sir)) { noteA("a-legal", "Le SIRET compte 14 chiffres."); return; }
+      if (sir && !/^\d{14}$/.test(sir)) { refuse("a-legal", "Le SIRET compte 14 chiffres.", "l-siret"); return; }
       const mu = $("l-medurl").value.trim();
-      if (mu && !/^https:\/\//.test(mu)) { noteA("a-legal", "Le site du médiateur doit commencer par https://"); return; }
-      SITE.legal = { owner: $("l-owner").value.trim(), status: $("l-status").value.trim(), siret: sir ? sir.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, "$1 $2 $3 $4") : "", address: $("l-address").value.trim(), phone: $("l-phone").value.trim(), vat: $("l-vat").value.trim(), deposit: $("l-deposit").value.replace(/[^\d]/g, ""), delay: $("l-delay").value.trim(), delayWed: $("l-delaywed").value.trim(), host: $("l-host").value.trim(), mediator: $("l-mediator").value.trim(), mediatorUrl: mu };
-      if (await saveSite()) {
+      if (mu && !/^https:\/\//.test(mu)) { refuse("a-legal", "Le site du médiateur doit commencer par https://", "l-medurl"); return; }
+      const dep = num($("l-deposit").value);
+      if (dep === null || dep > 100) { refuse("a-legal", "L'acompte est un pourcentage, entre 0 et 100.", "l-deposit"); return; }
+      const tel = $("l-phone").value.trim(), dig = tel.replace(/\D/g, "");
+      if (tel && !(/^0\d{9}$/.test(dig) || (/^(\+|00)/.test(tel) && dig.length >= 11))) { refuse("a-legal", "Le téléphone compte 10 chiffres (il en a " + dig.length + ").", "l-phone"); return; }
+      SITE.legal = { owner: $("l-owner").value.trim(), status: $("l-status").value.trim(), siret: sir ? sir.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, "$1 $2 $3 $4") : "", address: $("l-address").value.trim(), phone: $("l-phone").value.trim(), vat: $("l-vat").value.trim(), deposit: dep ? numTxt(dep) : "", delay: $("l-delay").value.trim(), delayWed: $("l-delaywed").value.trim(), host: $("l-host").value.trim(), mediator: $("l-mediator").value.trim(), mediatorUrl: mu };
+      if (await saveSite(["legal"])) {
         markClean("savelegal");
         const miss = LEGAL_REQ.filter((x) => !SITE.legal[x[0]]).length;
         $("a-name").firstChild.textContent = SITE.legal.owner || "Espace photographe";
@@ -1439,12 +1736,17 @@ $("a-main").addEventListener("click", async (e) => {
         navSync();
       }
     }
-    else if (a === "addreply") { readReplies(); SITE.replies.push({ name: "Nouvelle réponse", subj: "", body: "Bonjour {prenom},\n\n\n\nÀ bientôt,\nLaurie" }); draw(); noteA("a-replies", "Pensez à enregistrer."); }
-    else if (a === "delreply") { readReplies(); SITE.replies.splice(Number(b.dataset.i), 1); draw(); noteA("a-replies", "Réponse retirée. Pensez à enregistrer."); }
+    else if (a === "addreply") { readReplies(); SITE.replies.push({ name: "Nouvelle réponse", subj: "", body: "Bonjour {prenom},\n\n\n\nÀ bientôt,\nLaurie" }); redraw(/^rp-/); noteA("a-replies", "Pensez à enregistrer."); $("rp-n" + (SITE.replies.length - 1)).focus(); }
+    else if (a === "delreply") {
+      readReplies(); const k = Number(b.dataset.i);
+      if (!confirm("Retirer la réponse « " + SITE.replies[k].name + " » ? Elle disparaîtra quand vous enregistrerez.")) return;
+      markDirty("savereplies"); SITE.replies.splice(k, 1); redraw(/^rp-/); noteA("a-replies", "Réponse retirée. Pensez à enregistrer.");
+    }
     else if (a === "savereplies") {
       readReplies();
-      if (SITE.replies.some((r) => !r.body.trim())) { noteA("a-replies", "Chaque réponse a besoin d'un message."); return; }
-      if (await saveSite()) { markClean("savereplies"); noteA("a-replies", "Réponses enregistrées."); }
+      const k = SITE.replies.findIndex((r) => !r.body.trim());
+      if (k >= 0) { refuse("a-replies", "La réponse « " + SITE.replies[k].name + " » a besoin d'un message.", "rp-b" + k); return; }
+      if (await saveSite(["replies"])) { markClean("savereplies"); noteA("a-replies", "Réponses enregistrées."); }
     }
     else if (a === "reply") {
       const r = REQS.find((x) => x.id === b.dataset.id);
@@ -1469,35 +1771,36 @@ $("a-main").addEventListener("click", async (e) => {
     else if (a === "savestore") {
       SITE.storageQuotaMb = Number($("st-quota").value) || 1024;
       SITE.purgeMonths = Number($("st-purge").value);
-      if (await saveSite()) { markClean("savestore"); noteA("a-store", "Réglages enregistrés."); }
+      if (await saveSite(["storageQuotaMb", "purgeMonths"])) { markClean("savestore"); noteA("a-store", "Réglages enregistrés."); }
     }
     else if (a === "archive") {
       const gt = galById(b.dataset.id);
       if (!confirm("Supprimer les aperçus de « " + gt.title + " » (" + mo((STORE && STORE.folders[gt.id]) || 0) + ") ? La galerie reste fermée ; vous pourrez la rouvrir en réimportant les photos depuis Lightroom.")) return;
-      await archiveGallery(gt); await loadStorage(); draw(); toast("Galerie allégée.");
+      await archiveGallery(gt); await loadStorage(); redraw(); toast("Galerie allégée.");
     }
     else if (a === "pfthumbs") { b.disabled = true; await makePfThumbs(); }
     else if (a === "sharepick") {
-      readSiteForm();
       openPick("Photo d'aperçu du site", "Choisissez la photo affichée quand le lien du site est partagé. Elle sera recadrée autour de son point important.", SITE.shareImg ? [SITE.shareImg.from] : [], false, async (v) => {
         const p = PORT.find((x) => x.storage_path === v[0]); if (!p) return;
         noteA("share-note", "Préparation de l'image…");
-        try { SITE.shareImg = await makeShareImage(p); if (await saveSite("Photo d'aperçu changée. Elle apparaîtra dans les partages après la publication de cette nuit.")) draw(); }
-        catch (err) { noteA("share-note", errMsg(err)); }
+        try {
+          const s = await makeShareImage(p);
+          if (await applySite(["shareImg"], () => { SITE.shareImg = s; }, "Photo d'aperçu changée. Elle apparaîtra dans les partages après la publication de cette nuit.") && tab === "site") redraw();
+        } catch (err) { noteA("share-note", errMsg(err)); }
       });
     }
-    else if (a === "sharereset") { readSiteForm(); delete SITE.shareImg; if (await saveSite("Image d'aperçu d'origine rétablie.")) draw(); }
+    else if (a === "sharereset") { if (await applySite(["shareImg"], () => { delete SITE.shareImg; }, "Image d'aperçu d'origine rétablie.")) redraw(); }
     else if (a === "pfmids") { b.disabled = true; await makePfMids(); }
     else if (a === "mkthumbs") { b.disabled = true; await makeThumbs(g); }
     else if (a === "savetpl") {
       const sj = $("m-subj").value.trim(), bd = $("m-body").value.trim();
-      if (!sj || !bd) { noteA("a-tpl", "L'objet et le message ne peuvent pas être vides."); return; }
+      if (!sj || !bd) { refuse("a-tpl", "L'objet et le message ne peuvent pas être vides.", sj ? "m-body" : "m-subj"); return; }
       SITE.mailSubj = sj; SITE.mailBody = bd;
-      if (await saveSite()) { markClean("savetpl"); noteA("a-tpl", "Modèle enregistré."); }
+      if (await saveSite(["mailSubj", "mailBody"])) { markClean("savetpl"); noteA("a-tpl", "Modèle enregistré."); }
     }
     else if (a === "invite") {
       const t = $("t-mail").value.trim();
-      if (!EMAIL.test(t)) { noteA("a-note", "Entrez une adresse e-mail complète."); return; }
+      if (!EMAIL.test(t)) { refuse("a-note", "Entrez une adresse e-mail complète.", "t-mail"); return; }
       const pw = strongPassword();
       await adminCall({ action: "create", email: t, password: pw });
       $("t-mail").value = "";
@@ -1520,26 +1823,29 @@ $("a-main").addEventListener("click", async (e) => {
       if (p1.length < 12) { noteA("a-pw", "12 caractères minimum."); return; }
       if (p1 !== $("mp-2").value) { noteA("a-pw", "Les deux mots de passe ne correspondent pas."); return; }
       const { error } = await sb.auth.updateUser({ password: p1 });
-      if (error) { noteA("a-pw", error.message); return; }
+      if (error) { noteA("a-pw", errMsg(error)); return; }
       $("mp-1").value = $("mp-2").value = ""; noteA("a-pw", "Mot de passe mis à jour.");
     }
     else if (a === "logout") { if (!leaveOk()) return; await sb.auth.signOut(); showLogin(); }
   } catch (err) {
     toast(errMsg(err), 6000);
-  }
+  } finally { delete b.dataset.busy; }
 });
+// Pourquoi le lien d'une galerie ne marcherait pas chez les clients
+const notOnline = (g) => g.status !== "published" ? "Cochez « Galerie visible par les clients » et enregistrez avant d'envoyer le lien."
+  : g.archived_at ? "Cette galerie est archivée : réimportez ses photos avant d'envoyer le lien." : "Cette galerie est fermée depuis le " + fdate(g.expires_at) + " : prolongez la date « En ligne jusqu'au » et enregistrez avant d'envoyer le lien.";
 
 async function saveGallery(g) {
   const hd = $("g-hd").value.trim();
-  if (hd && !/^https:\/\//.test(hd)) { noteA("a-saved", "Le lien SwissTransfer doit commencer par https://"); return; }
+  if (hd && !/^https:\/\//.test(hd)) { refuse("a-saved", "Le lien SwissTransfer doit commencer par https://", "g-hd"); return; }
   const em = $("g-email").value.trim();
-  if (em && !EMAIL.test(em)) { noteA("a-saved", "L'e-mail des clients n'est pas complet."); return; }
+  if (em && !EMAIL.test(em)) { refuse("a-saved", "L'e-mail des clients n'est pas complet.", "g-email"); return; }
   const oc = normCode($("g-code").value), gc = normCode($("g-gcode").value);
-  if (!validCode(oc)) { noteA("a-saved", "Le code des clients doit faire au moins 8 caractères (lettres, chiffres, tirets)."); return; }
-  if (gc && !validCode(gc)) { noteA("a-saved", "Le code des invités doit faire au moins 8 caractères (lettres, chiffres, tirets)."); return; }
-  if (gc && gc === oc) { noteA("a-saved", "Le code des invités doit être différent de celui des clients."); return; }
+  if (!validCode(oc)) { refuse("a-saved", "Le code des clients doit faire au moins 8 caractères (lettres, chiffres, tirets).", "g-code"); return; }
+  if (gc && !validCode(gc)) { refuse("a-saved", "Le code des invités doit faire au moins 8 caractères (lettres, chiffres, tirets).", "g-gcode"); return; }
+  if (gc && gc === oc) { refuse("a-saved", "Le code des invités doit être différent de celui des clients.", "g-gcode"); return; }
   const title = $("g-title").value.trim();
-  if (!title) { noteA("a-saved", "Indiquez le nom des clients."); return; }
+  if (!title) { refuse("a-saved", "Indiquez le nom des clients.", "g-title"); return; }
   const exp = $("g-exp").value;
   const expIso = exp ? new Date(exp + "T23:59:00").toISOString() : null;
   const patch = {
@@ -1552,8 +1858,9 @@ async function saveGallery(g) {
   if (ymd(g.expires_at) !== exp || patch.remind_days !== g.remind_days || patch.client_email !== g.client_email) patch.reminded_at = null;
   noteA("a-saved", "Enregistrement…");
   const { error } = await sb.from("galleries").update(patch).eq("id", g.id);
-  if (error) { noteA("a-saved", /déjà utilisé|duplicate|unique/i.test(error.message) ? "Ce code est déjà utilisé par une autre galerie : cliquez sur « Nouveau »." : error.message); return; }
+  if (error) { const dup = /déjà utilisé|duplicate|unique/i.test(error.message); refuse("a-saved", dup ? "Ce code est déjà utilisé par une autre galerie : cliquez sur « Nouveau »." : "Non enregistré. " + errMsg(error), dup ? "g-code" : null); return; }
   Object.assign(g, patch);
+  if (openId !== g.id) return;
   markClean("save");
   draw();
   noteA("a-saved", "Enregistré.");
@@ -1566,7 +1873,7 @@ $("a-main").addEventListener("input", (e) => {
   let pm = id.match(/^p-d(\d+)$/); if (pm) $("p-c" + pm[1]).textContent = e.target.value.length + " / " + PDETAIL_MAX;
   pm = id.match(/^p-([ndp])(\d+)$/);
   if (pm) {
-    const k = pm[2], f = { name: $("p-n" + k).value.trim(), price: parseInt($("p-p" + k).value.replace(/\D/g, ""), 10) || 0 }, dd = $("p-d" + k).value.trim();
+    const k = pm[2], f = { name: $("p-n" + k).value.trim(), price: $("p-p" + k).value.trim() }, dd = $("p-d" + k).value.trim();
     $("p-q" + k).hidden = !onQuote(f); $("p-sn" + k).textContent = f.name || "Formule sans nom"; $("p-sp" + k).textContent = priceShort(f);
     $("p-sd" + k).textContent = dd || "Ce qui est compris : à écrire";
   }
@@ -1602,17 +1909,18 @@ $("a-main").addEventListener("change", async (e) => {
       PORT.find((p) => p.id === el.dataset.id).caption = el.value.trim() || null;
       toast("Description enregistrée.");
     }
-    if (el.dataset.a === "sshow") { SITE.stories[Number(el.dataset.i)].show = el.checked; await saveSite(el.checked ? "Séance affichée." : "Séance masquée."); }
+    if (el.dataset.a === "sshow") { const on = el.checked; if (!(await applySite(["stories"], () => { SITE.stories[Number(el.dataset.i)].show = on; }, on ? "Séance affichée." : "Séance masquée."))) el.checked = !on; }
     if (el.dataset.a === "revon") {
       const r = REVS[Number(el.dataset.i)];
       const { error } = await sb.from("reviews").update({ status: el.checked ? "published" : "hidden" }).eq("id", r.id);
-      if (error) throw error;
+      if (error) { el.checked = !el.checked; throw error; }
       r.status = el.checked ? "published" : "hidden"; draw();
     }
     if (el.dataset.a === "reqst") {
-      const { error } = await sb.from("booking_requests").update({ status: el.value }).eq("id", el.dataset.id);
-      if (error) throw error;
-      REQS.find((x) => x.id === el.dataset.id).status = el.value; navSync();
+      const q = REQS.find((x) => x.id === el.dataset.id), v = el.value;
+      const { error } = await sb.from("booking_requests").update({ status: v }).eq("id", q.id);
+      if (error) { el.value = q.status; throw new Error("Statut non enregistré. " + errMsg(error)); }
+      q.status = v; navSync();
     }
   } catch (err) { toast(errMsg(err), 6000); }
 });
@@ -1624,8 +1932,11 @@ $("a-main").addEventListener("drop", async (e) => {
   if (!d) return;
   e.preventDefault(); d.classList.remove("over");
   const inp = d.querySelector("input[type=file]");
-  const files = await filesFromDrop(e.dataTransfer);
-  if (inp.dataset.a === "files") await uploadGalleryFiles(galById(openId), files); else await uploadPortfolio(files);
+  const g = galById(openId), gallery = inp.dataset.a === "files";
+  try {
+    const files = await filesFromDrop(e.dataTransfer); // un gros dossier prend quelques secondes : la page a pu changer
+    if (gallery) await uploadGalleryFiles(g, files); else await uploadPortfolio(files);
+  } catch (err) { toast(errMsg(err), 6000); }
 });
 
 
@@ -1649,28 +1960,28 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") POP.hidden = true; });
 
 // --- Sauvegarde : un fichier avec toutes les données, à garder chez soi
-async function fetchAll(table, cols) {
-  const out = [];
-  for (let i = 0; ; i += 1000) {
-    const { data, error } = await sb.from(table).select(cols).range(i, i + 999);
-    if (error) return i === 0 ? null : out;
-    out.push(...data);
-    if (data.length < 1000) return out;
-  }
+// null : table qui n'existe pas encore. Toute autre erreur arrête la sauvegarde : un fichier incomplet serait pire que rien.
+async function fetchAll(table, cols, order) {
+  try { return await allRows(() => order.reduce((q, k) => q.order(k), sb.from(table).select(cols))); }
+  catch (e) { if (noTable(e)) return null; throw e; }
 }
+const BACKUP = [["galleries", GCOLS + ", link_sent_at, archived_at"], ["photos", "*"], ["selections", "*"], ["reviews", "*"], ["booking_requests", "*"], ["portfolio", "*"], ["bookings", "*"], ["photo_favs", "*", ["photo_id", "visitor"]], ["trash", "*"], ["quotes", "*"]];
 async function makeBackup() {
-  noteA("a-backup", "Préparation de la sauvegarde…");
-  const site = await sb.from("site_settings").select("content").eq("id", 1).maybeSingle();
-  const tables = {};
-  const list = [["galleries", GCOLS], ["photos", "*"], ["selections", "*"], ["reviews", "*"], ["booking_requests", "*"], ["portfolio", "*"], ["bookings", "*"], ["photo_favs", "*"], ["trash", "*"], ["quotes", "*"]];
-  for (const [t, c] of list) { const rows = await fetchAll(t, c); if (rows) tables[t] = rows; }
+  const say = tab === "compte" ? (t) => noteA("a-backup", t) : (t) => toast(t, 6000);
+  say("Préparation de la sauvegarde…");
+  const tables = {}, absent = [];
+  let site;
+  try {
+    site = await readSite();
+    for (const [t, c, o] of BACKUP) { const rows = await fetchAll(t, c, o || ["id"]); if (rows) tables[t] = rows; else absent.push(t); }
+  } catch (e) { noteA("a-backup", ""); throw new Error("Sauvegarde non faite, rien n'a été téléchargé. " + errMsg(e)); }
   const now = new Date().toISOString();
-  const data = { app: "lau.rie", format: 1, created_at: now, site: site.data ? site.data.content : null, tables };
+  const data = { app: "lau.rie", format: 1, created_at: now, site: site.content, tables };
   saveBlob(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }), "sauvegarde-lau-rie-" + now.slice(0, 10) + ".json");
-  SITE.backupAt = now; await saveSite();
+  await applySite(["backupAt"], () => { SITE.backupAt = now; });
   const n = Object.values(tables).reduce((s, r) => s + r.length, 0);
-  noteA("a-backup", "Sauvegarde téléchargée (" + n + " éléments). Rangez le fichier sur votre ordinateur ou un disque externe.");
-  navSync();
+  if (tab === "compte" || tab === "accueil") redraw(); else navSync();
+  say("Sauvegarde téléchargée (" + n + " éléments). Rangez le fichier sur votre ordinateur ou un disque externe." + (absent.length ? " Tables absentes de la base : " + absent.join(", ") + "." : ""));
 }
 const backupAge = () => (SITE.backupAt ? Math.floor((Date.now() - new Date(SITE.backupAt)) / 864e5) : null);
 const agoTxt = (d) => (d === 0 ? "aujourd'hui" : d === 1 ? "hier" : "il y a " + d + " jours");
@@ -1679,14 +1990,25 @@ const agoTxt = (d) => (d === 0 ? "aujourd'hui" : d === 1 ? "hier" : "il y a " + 
 let HIST = null;
 async function loadHistory() {
   const { data, error } = await sb.from("site_history").select("id, saved_at").order("id", { ascending: false }).limit(30);
-  HIST = error ? null : data || [];
+  if (!error) HIST = data || []; else if (noTable(error)) HIST = null;
 }
 async function restoreVersion(id) {
   const { data, error } = await sb.from("site_history").select("content").eq("id", id).single();
   if (error) throw error;
-  SITE = mergeSite(data.content);
-  img = makeImg(libraryOf(PORT));
-  if (await saveSite("Version restaurée. Le site est revenu à cet état.")) { DIRTY.delete("savesite"); DIRTY.delete("savelegal"); DIRTY.delete("savetpl"); DIRTY.delete("savereplies"); dirtySync(); await loadHistory(); draw(); }
+  const old = mergeSite(data.content), refs = new Set(PORT.map((p) => p.storage_path)), here = (x) => refs.has(x) || !!DEMO_DIMS[x];
+  // Photos supprimées depuis : elles ne reviennent pas avec l'ancienne version (elles s'afficheraient cassées)
+  old.stories.forEach((s) => { s.photos = (s.photos || []).filter(here); });
+  Object.keys(old.slots).forEach((k) => { if (!here(old.slots[k])) delete old.slots[k]; });
+  if (old.shareImg) old.shareImg = await checkShare(old.shareImg);
+  if (!old.shareImg) delete old.shareImg;
+  if (SITE_SAVED && SITE_SAVED.backupAt) old.backupAt = SITE_SAVED.backupAt; // la date de sauvegarde n'est pas un texte du site
+  const now = await readSite(); // la version en ligne est gardée dans l'historique : elle est remplacée telle quelle
+  SITE_SAVED = mergeSite(now.content); SITE_AT = now.updated_at ?? null;
+  const keep = SITE; SITE = old;
+  if (await saveSite([...new Set([...Object.keys(SITE_SAVED), ...Object.keys(old)])], "Version restaurée. Le site est revenu à cet état.")) {
+    ["savesite", "savelegal", "savetpl", "savereplies", "savestore"].forEach((x) => DIRTY.delete(x)); dirtySync();
+    pOpen = []; await loadHistory(); draw();
+  } else SITE = keep;
 }
 async function previewVersion(id) {
   const { data, error } = await sb.from("site_history").select("content").eq("id", id).single();
@@ -1728,10 +2050,7 @@ function storageHtml() {
 }
 // Supprime aperçus et miniatures d'une galerie fermée ; la fiche reste (réimport possible)
 async function archiveGallery(g) {
-  let r = await sb.from("photos").select("preview_path, thumb_path").eq("gallery_id", g.id);
-  if (r.error) r = await sb.from("photos").select("preview_path").eq("gallery_id", g.id);
-  if (r.error) throw r.error;
-  const files = r.data.flatMap(photoFiles);
+  const files = (await allRows(() => sb.from("photos").select("id, preview_path, thumb_path").eq("gallery_id", g.id).order("id"))).flatMap(photoFiles);
   for (let i = 0; i < files.length; i += 100) {
     const { error } = await sb.storage.from("galleries").remove(files.slice(i, i + 100));
     if (error) throw error;
@@ -1761,11 +2080,12 @@ async function makePfThumbs() {
     done++;
   }
   img = makeImg(libraryOf(PORT));
-  draw();
+  if (tab === "portfolio") redraw();
   noteA("pf-count", !THUMB_COL ? "Exécutez d'abord le 7e fichier SQL dans Supabase." : failed ? (done - failed) + " vignettes créées, " + failed + " en échec : relancez." : done + " vignettes créées : le site est plus léger sur téléphone.");
 }
 // Taille intermédiaire des photos du site importées avant la 9e migration, créée à partir de l'originale
-const needMid = () => MID_COL ? PORT.filter((p) => !p.mid_path && (p.width || 0) > PF_MID) : [];
+const bigSide = (p) => Math.max(p.width || 0, p.height || 0);
+const needMid = () => MID_COL ? PORT.filter((p) => !p.mid_path && bigSide(p) > PF_MID) : [];
 async function makePfMids() {
   const todo = needMid();
   let done = 0, failed = 0, saved = 0;
@@ -1787,20 +2107,22 @@ async function makePfMids() {
     done++;
   }
   img = makeImg(libraryOf(PORT));
-  draw();
+  if (tab === "portfolio") redraw();
   noteA("pf-count", !MID_COL ? "La base n'est pas encore prête pour cette taille (9e fichier SQL)." : failed ? (done - failed) + " photos allégées, " + failed + " en échec : relancez." : done + " photos allégées : le site charge environ " + Math.round(saved / 1048576 * 10) / 10 + " Mo de moins quand elles sont affichées.");
 }
 // Miniatures des photos importées avant la 7e migration, créées à partir des aperçus
 async function makeThumbs(g) {
+  if (IMPORTING) { toast("Un import est déjà en cours : attendez qu'il se termine.", 5000); return; }
   const todo = gPhotos.filter((p) => !p.thumb_path);
   if (!todo.length) return;
+  const job = JOB = { stop: false }, mine = () => !job.stop && gFor === g.id;
   const q = [...todo];
   let done = 0, failed = 0;
-  const note = () => noteA("g-thumbs", "Miniatures : " + done + " / " + todo.length + "… Gardez cette page ouverte.");
+  const note = () => mine() && noteA("g-thumbs", "Miniatures : " + done + " / " + todo.length + "… Gardez cette page ouverte.");
   IMPORTING++; note();
   try {
     await Promise.all([0, 1, 2].map(async () => {
-      while (q.length && THUMB_COL) {
+      while (q.length && THUMB_COL && !job.stop) {
         const p = q.shift();
         try {
           const { data: su, error: se } = await sb.storage.from("galleries").createSignedUrl(p.preview_path, 600);
@@ -1815,12 +2137,13 @@ async function makeThumbs(g) {
           });
           const { error } = await sb.from("photos").update({ thumb_path: tpath }).eq("id", p.id);
           if (error) { if (noThumbCol(error)) THUMB_COL = false; throw error; }
-          p.thumb_path = tpath; gUrls[tpath] = URL.createObjectURL(th.blob);
+          p.thumb_path = tpath; if (mine()) gUrls[tpath] = URL.createObjectURL(th.blob);
         } catch (e) { failed++; console.error(e); }
         done++; note();
       }
     }));
-  } finally { IMPORTING--; }
+  } finally { IMPORTING--; if (JOB === job) JOB = null; }
+  if (!mine()) return;
   if (g.cover) { const c = gPhotos.find((p) => p.id === g.cover_photo_id); if (c && c.thumb_path) { g.cover.thumb_path = c.thumb_path; COVERS[c.thumb_path] = gUrls[c.thumb_path]; } }
   redrawPhotos(g);
   noteA("g-thumbs", !THUMB_COL ? "Exécutez d'abord le 7e fichier SQL dans Supabase." : failed ? (done - failed) + " miniatures créées, " + failed + " en échec : relancez." : "Galerie allégée : " + done + " miniatures créées.");
@@ -1858,64 +2181,43 @@ function openPreview(content) {
 let TRASH = null;
 async function loadTrash() {
   const { data, error } = await sb.from("trash").select("id, kind, label, gallery_id, files, deleted_at").order("deleted_at", { ascending: false });
-  TRASH = error ? null : data || [];
+  TRASH = !error ? data || [] : noTable(error) ? null : TRASH || []; // panne passagère : la corbeille reste utilisée
 }
 const trashLeft = (t) => Math.max(0, 30 - Math.floor((Date.now() - new Date(t.deleted_at)) / 864e5));
 async function purgeTrash() {
   if (!TRASH) return;
-  for (const t of TRASH.filter((x) => trashLeft(x) <= 0)) await destroyTrash(t);
+  for (const t of TRASH.filter((x) => trashLeft(x) <= 0)) { try { await destroyTrash(t); } catch (e) { console.error(e); } }
 }
+// La base donne la liste des fichiers à effacer : jamais ceux d'une photo encore en ligne ou d'un autre élément
+// de la corbeille. L'élément n'est retiré qu'une fois ses fichiers effacés : en cas de panne, on peut recommencer.
 async function destroyTrash(t) {
-  for (let i = 0; i < (t.files || []).length; i += 100) await sb.storage.from("galleries").remove(t.files.slice(i, i + 100));
-  await sb.from("trash").delete().eq("id", t.id);
+  const { data: files, error } = await sb.rpc("trash_files", { p_id: t.id });
+  if (error) throw error;
+  for (let i = 0; i < (files || []).length; i += 100) {
+    const { error: e } = await sb.storage.from("galleries").remove(files.slice(i, i + 100));
+    if (e) throw e;
+  }
+  const { error: e2 } = await sb.from("trash").delete().eq("id", t.id);
+  if (e2) throw e2;
   TRASH = TRASH.filter((x) => x.id !== t.id);
 }
-const GAL_KEEP = GCOLS.split(",").map((x) => x.trim()).concat(["link_sent_at"]);
-async function trashGallery(g) {
-  const sels = await fetchAll("selections", "*") || [];
-  const revs = REVS.filter((r) => r.gallery_id === g.id).map((r) => r.id);
-  const gal = Object.fromEntries(GAL_KEEP.filter((k) => k in g).map((k) => [k, g[k]]));
-  const payload = { gallery: gal, photos: gPhotos, selections: sels.filter((s) => s.gallery_id === g.id), reviews: revs };
-  const { error } = await sb.from("trash").insert({ kind: "gallery", label: g.title, gallery_id: g.id, payload, files: gPhotos.flatMap(photoFiles) });
-  if (error) throw error;
-  await sb.from("galleries").update({ cover_photo_id: null }).eq("id", g.id);
-  const { error: e2 } = await sb.from("galleries").delete().eq("id", g.id);
-  if (e2) throw e2;
-}
-async function trashPhoto(g, p) {
-  const { error } = await sb.from("trash").insert({ kind: "photo", label: p.filename + " (" + g.title + ")", gallery_id: g.id, payload: { photo: p }, files: photoFiles(p) });
-  if (error) throw error;
-  if (g.cover_photo_id === p.id) await sb.from("galleries").update({ cover_photo_id: null }).eq("id", g.id);
-  const { error: e2 } = await sb.from("photos").delete().eq("id", p.id);
-  if (e2) throw e2;
-}
+// Mise à la corbeille et restauration : faites d'un bloc par la base (tout passe, ou rien ne change)
+async function trashGallery(g) { const { error } = await sb.rpc("trash_gallery", { p_id: g.id }); if (error) throw error; }
+async function trashPhoto(p) { const { error } = await sb.rpc("trash_photo", { p_id: p.id }); if (error) throw error; }
 async function restoreTrash(id) {
-  const { data: t, error } = await sb.from("trash").select("*").eq("id", id).single();
-  if (error) throw error;
-  if (t.kind === "photo") {
-    if (!galById(t.gallery_id)) { toast("Restaurez d'abord la galerie « " + t.label.replace(/^.*\((.*)\)$/, "$1") + " »."); return; }
-    const p = { ...t.payload.photo }; delete p.created_at;
-    const { error: e } = await sb.from("photos").insert(p);
-    if (e) throw e;
-  } else {
-    const gal = { ...t.payload.gallery, cover_photo_id: null }, cover = t.payload.gallery.cover_photo_id;
-    const { error: e } = await sb.from("galleries").insert(gal);
-    if (e) { toast(/code|utilis|duplicate|unique/i.test(e.message) ? "Restauration impossible : un de ses codes est maintenant utilisé par une autre galerie." : errMsg(e), 7000); return; }
-    const ph = t.payload.photos || [];
-    for (let i = 0; i < ph.length; i += 200) { const { error: e3 } = await sb.from("photos").insert(ph.slice(i, i + 200)); if (e3) throw e3; }
-    if ((t.payload.selections || []).length) await sb.from("selections").insert(t.payload.selections);
-    for (const rid of t.payload.reviews || []) await sb.from("reviews").update({ gallery_id: gal.id }).eq("id", rid);
-    if (cover && ph.some((p) => p.id === cover)) await sb.from("galleries").update({ cover_photo_id: cover }).eq("id", gal.id);
-  }
-  await sb.from("trash").delete().eq("id", t.id);
-  await Promise.all([loadTrash(), loadGalleries(), loadReviews(), loadSelections()]);
+  const t = TRASH.find((x) => x.id === id), { data, error } = await sb.rpc("restore_trash", { p_id: id });
+  if (error) { toast(/code|duplicate|unique/i.test(error.message) ? "Restauration impossible : un de ses codes est maintenant utilisé par une autre galerie. Changez ce code, puis réessayez." : errMsg(error), 8000); return; }
+  if (data === "galerie_absente") { toast("Restaurez d'abord la galerie « " + String(t ? t.label : "").replace(/^.*\((.*)\)$/, "$1") + " ».", 6000); return; }
+  await Promise.all([loadTrash(), loadGalleries(), loadReviews(), loadSelections(), loadBookings()]);
   draw(); toast("Restauré.");
 }
+// Photos d'un élément (chaque photo a deux fichiers : aperçu et miniature)
+const trashCount = (t) => new Set((t.files || []).map((f) => String(f).split("/").slice(0, 2).join("/"))).size;
 function viewCorbeille() {
   if (TRASH === null) return '<button type="button" class="a-back" data-a="go" data-to="galeries">← Galeries</button><div class="a-top"><div><h1>Corbeille</h1></div></div><p class="a-meta">Exécutez le 6e fichier SQL dans Supabase pour activer la corbeille.</p>';
   return '<button type="button" class="a-back" data-a="go" data-to="galeries">← Galeries</button>' +
     '<div class="a-top"><div><h1>Corbeille</h1><p class="a-sub">Les galeries et photos supprimées restent ici 30 jours, puis disparaissent pour de bon.</p></div></div>' +
-    (TRASH.length ? '<div class="a-tbl">' + TRASH.map((t) => '<div class="a-srow">' + icoTile(t.kind === "gallery" ? "photo" : "doc") + '<div class="a-nm"><b>' + esc(t.label) + "</b><span>" + (t.kind === "gallery" ? "Galerie, " + (t.files || []).length + " photos" : "Photo") + " · supprimée le " + fdate(t.deleted_at) + " · encore " + trashLeft(t) + " jour" + (trashLeft(t) > 1 ? "s" : "") + '</span></div><div class="a-acts"><button class="btn sm" type="button" data-a="trashrest" data-id="' + t.id + '">Restaurer</button><button class="btn ghost sm" type="button" data-a="trashdel" data-id="' + t.id + '">Supprimer définitivement</button></div></div>').join("") + "</div>"
+    (TRASH.length ? '<div class="a-tbl">' + TRASH.map((t) => '<div class="a-srow">' + icoTile(t.kind === "gallery" ? "photo" : "doc") + '<div class="a-nm"><b>' + esc(t.label) + "</b><span>" + (t.kind === "gallery" ? "Galerie, " + nPhotos(trashCount(t)) : "Photo") + " · supprimée le " + fdate(t.deleted_at) + " · encore " + trashLeft(t) + " jour" + (trashLeft(t) > 1 ? "s" : "") + '</span></div><div class="a-acts"><button class="btn sm" type="button" data-a="trashrest" data-id="' + t.id + '">Restaurer</button><button class="btn ghost sm" type="button" data-a="trashdel" data-id="' + t.id + '">Supprimer définitivement</button></div></div>').join("") + "</div>"
       : '<div class="a-empty"><b>La corbeille est vide</b><span class="a-meta">Une galerie ou une photo supprimée arrive ici et peut être restaurée pendant 30 jours.</span></div>');
 }
 
@@ -1924,8 +2226,10 @@ const HEALTH = [
   ["Base de données", async () => { const { error } = await sb.from("site_settings").select("id").limit(1); return error ? ["bad", "La base ne répond pas : " + errMsg(error) + ". Si le projet Supabase est en pause : supabase.com → Restore project."] : ["ok", "Elle répond normalement."]; }],
   ["Mises à jour de la base", async () => {
     const probe = async (t, c) => !(await sb.from(t).select(c).limit(1)).error;
-    const steps = [["reviews", "id", 3, "…_lau_rie.sql"], ["photo_favs", "photo_id", 4, "…_envoi_favorites.sql"], ["bookings", "id", 6, "…_agenda_historique_corbeille.sql"], ["quotes", "id", 7, "…_miniatures_stockage_devis.sql"]];
+    const steps = [["reviews", "id", 3, "…_lau_rie.sql"], ["photo_favs", "photo_id", 4, "…_envoi_favorites.sql"], ["bookings", "id", 6, "…_agenda_historique_corbeille.sql"], ["quotes", "id", 7, "…_miniatures_stockage_devis.sql"], ["site_public", "id", 11, "…_limites_atomiques.sql"]];
     for (const [t, c, n, f] of steps) if (!(await probe(t, c))) return ["bad", "Il manque le fichier SQL n°" + n + " (" + f + ") : Supabase → SQL Editor, collez-le puis Run (guide, étape 3)."];
+    const t = await sb.rpc("trash_files", { p_id: "00000000-0000-0000-0000-000000000000" });
+    if (t.error && /could not find the function|schema cache/i.test(t.error.message)) return ["bad", "Il manque le fichier SQL n°12 (…_corbeille_sure.sql) : Supabase → SQL Editor, collez-le puis Run (guide, étape 3)."];
     return ["ok", "Tous les fichiers SQL sont passés."];
   }],
   ["Fonctions du site", async () => {
@@ -2054,12 +2358,12 @@ async function sortDone(box) {
       PORT = ids.map((id, i) => ({ ...byId[id], position: i }));
       toast("Ordre du portfolio enregistré.");
     } else if (kind === "stories") {
-      SITE.stories = ids.map((i) => SITE.stories[Number(i)]);
-      if (await saveSite("Ordre des séances enregistré.")) draw();
+      await applySite(["stories"], () => { SITE.stories = ids.map((i) => SITE.stories[Number(i)]); }, "Ordre des séances enregistré.");
+      redraw();
     }
   } catch (err) {
-    toast(/reorder_|function|schema/i.test(errMsg(err)) ? "Pour ranger par glisser-déposer, exécutez le 6e fichier SQL dans Supabase." : errMsg(err), 7000);
-    draw();
+    toast(/reorder_|function|schema/i.test(rawMsg(err)) ? "Pour ranger par glisser-déposer, exécutez le 6e fichier SQL dans Supabase." : errMsg(err), 7000);
+    redraw();
   }
 }
 const dragBtn = (label) => '<button type="button" class="drag" aria-label="Déplacer ' + esc(label) + ' : glissez, ou utilisez les flèches du clavier"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg></button>';
@@ -2144,8 +2448,7 @@ function openBook(b, preset) {
   openSheet("s-book");
 }
 let bookPreset = null;
-$("book-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+$("book-form").addEventListener("submit", once(async () => {
   const row = { day: $("bk-day").value, start_time: $("bk-time").value || null, title: $("bk-title").value.trim(), kind: $("bk-kind").value,
     place: $("bk-place").value.trim() || null, client_email: $("bk-mail").value.trim() || null, notes: $("bk-notes").value.trim() || null };
   if (!row.day) { $("bk-err").textContent = "Choisissez la date."; return; }
@@ -2155,9 +2458,9 @@ $("book-form").addEventListener("submit", async (e) => {
   const q = bookEdit ? sb.from("bookings").update(row).eq("id", bookEdit) : sb.from("bookings").insert(row);
   const { error } = await q;
   if (error) { $("bk-err").textContent = errMsg(error); return; }
-  if (!bookEdit && bookPreset) { const r = REQS.find((x) => x.id === bookPreset); if (r && r.status !== "booked") { await sb.from("booking_requests").update({ status: "booked" }).eq("id", r.id); r.status = "booked"; } }
+  if (!bookEdit && bookPreset) { const r = REQS.find((x) => x.id === bookPreset); if (r && r.status !== "booked") { const { error: e2 } = await sb.from("booking_requests").update({ status: "booked" }).eq("id", r.id); if (!e2) r.status = "booked"; } }
   closeSheets(); await loadBookings(); agMonth = row.day.slice(0, 7); await go("agenda"); toast("Séance enregistrée.");
-});
+}));
 $("bk-del").addEventListener("click", async () => {
   if (!bookEdit || !confirm("Supprimer cette séance de l'agenda ? La galerie éventuelle n'est pas touchée.")) return;
   const { error } = await sb.from("bookings").delete().eq("id", bookEdit);
@@ -2186,8 +2489,9 @@ async function galleryFromBooking(b) {
   };
   const { data, error } = await sb.from("galleries").insert(row).select("id").single();
   if (error) throw error;
-  await sb.from("bookings").update({ gallery_id: data.id }).eq("id", b.id);
-  await loadGalleries(); await loadBookings(); await go("galeries", data.id); toast("Galerie créée pour " + b.title + ".");
+  const { error: e2 } = await sb.from("bookings").update({ gallery_id: data.id }).eq("id", b.id);
+  await loadGalleries(); await loadBookings(); await go("galeries", data.id);
+  toast(e2 ? "Galerie créée, mais pas reliée à l'agenda : ne la créez pas une deuxième fois. " + errMsg(e2) : "Galerie créée pour " + b.title + ".", e2 ? 8000 : 3600);
 }
 
 // =================================================================== réponses toutes prêtes
@@ -2197,20 +2501,26 @@ function readReplies() {
 }
 function replyVars(r) {
   const prenom = String(r.name || "").trim().split(/\s+/)[0] || "";
-  const tarifs = (SITE.prices || []).map((p) => "– " + p.name + " : " + euro(p.price) + (p.detail ? " (" + p.detail.replace(/\.$/, "") + ")" : "")).join("\n");
+  const tarifs = (SITE.prices || []).map((p) => "– " + p.name + " : " + (onQuote(p) ? priceText(p).toLowerCase() : priceText(p)) + (p.detail ? " (" + p.detail.replace(/\.$/, "") + ")" : "")).join("\n");
   return { prenom, formule: r.kind ? r.kind.toLowerCase() : "photo", tarifs, site: siteBase() + "/" };
 }
 const fillVars = (t, v) => String(t || "").replace(/\{(prenom|formule|tarifs|site)\}/g, (m, k) => v[k]);
+let replyLast = null; // dernier modèle posé : dit si le texte a été retouché depuis
 function fillReply() {
   const pick = document.querySelector('input[name="rpick"]:checked'), r = replyTo, v = replyVars(r);
   const t = pick && pick.value !== "" ? SITE.replies[Number(pick.value)] : { subj: "Votre demande de séance", body: "Bonjour " + v.prenom + ",\n\n\n\nÀ bientôt,\nLaurie" };
   $("rp-subj").value = fillVars(t.subj || "Votre demande de séance", v);
   $("rp-body").value = fillVars(t.body, v);
+  replyLast = { pick, subj: $("rp-subj").value, body: $("rp-body").value };
 }
-$("rp-pick").addEventListener("change", fillReply);
+$("rp-pick").addEventListener("change", () => {
+  const edited = replyLast && ($("rp-subj").value !== replyLast.subj || $("rp-body").value !== replyLast.body);
+  if (edited && !confirm("Remplacer le texte que vous avez écrit par ce modèle ?")) { replyLast.pick.checked = true; return; }
+  fillReply();
+});
 async function markContacted() {
   const r = replyTo;
-  if (r && r.status === "new") { await sb.from("booking_requests").update({ status: "contacted" }).eq("id", r.id); r.status = "contacted"; if (tab === "demandes") draw(); else navSync(); }
+  if (r && r.status === "new") { const { error } = await sb.from("booking_requests").update({ status: "contacted" }).eq("id", r.id); if (error) return; r.status = "contacted"; if (tab === "demandes") draw(); else navSync(); }
 }
 $("rp-copy").addEventListener("click", async () => {
   copy($("rp-body").value, $("rp-err"), "Message copié : collez-le dans votre messagerie (objet : « " + $("rp-subj").value + " »).");
@@ -2232,11 +2542,10 @@ $("mail-form").addEventListener("submit", async (e) => {
   try {
     const r = await adminCall({ action: "send_gallery", gallery_id: g.id, subject: $("ml-subj").value, text: $("ml-body").value });
     g.link_sent_at = r.sent_at; closeSheets(); draw(); toast("E-mail envoyé à " + r.to + ".");
-  } catch (err) { $("ml-err").textContent = err.message; }
+  } catch (err) { $("ml-err").textContent = errMsg(err); }
   finally { btn.disabled = false; }
 });
-$("new-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+$("new-form").addEventListener("submit", once(async () => {
   const name = $("n-name").value.trim();
   if (!name) { $("n-err").textContent = "Entrez le nom des clients."; return; }
   const date = $("n-date").value;
@@ -2251,11 +2560,11 @@ $("new-form").addEventListener("submit", async (e) => {
       expires_at: new Date(addDays(date || ymd(new Date().toISOString()), days) + "T23:59:00").toISOString() });
   }
   const { data, error } = await sb.from("galleries").insert(row).select("id").single();
-  if (error) { $("n-err").textContent = error.message; return; }
+  if (error) { $("n-err").textContent = errMsg(error); return; }
   dupFrom = null;
   closeSheets();
   await loadGalleries();
   await go("galeries", data.id);
-});
+}));
 
 boot().catch((e) => showLogin("Connexion impossible : " + errMsg(e)));
